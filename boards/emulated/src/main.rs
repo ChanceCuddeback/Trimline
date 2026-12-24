@@ -19,7 +19,9 @@ use trimline::{
 fn panic(info: &PanicInfo) -> ! {
     hprintln!("{}", info);
     debug::exit(EXIT_FAILURE);
-    loop {}
+    loop {
+        cortex_m::asm::wfi();
+    }
 }
 
 /// The emulated processor takes 32 ns for each instruction, and its timer counts with 25 MHz. So a count is
@@ -80,5 +82,7 @@ fn main() -> ! {
     cost("minus", |i| poses[i].minus(&poses[63 - i]));
 
     debug::exit(EXIT_SUCCESS);
-    loop {}
+    loop {
+        cortex_m::asm::wfi();
+    }
 }

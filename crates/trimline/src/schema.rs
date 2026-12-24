@@ -20,12 +20,12 @@ impl<T: Schema> Schema for crate::Rotation<T> {
         name: "Rotation",
         ty: &DataModelType::Struct(&[
             &NamedValue {
-                name: "w",
-                ty: T::SCHEMA,
-            },
-            &NamedValue {
                 name: "v",
                 ty: Numbers::<T, 3>::SCHEMA,
+            },
+            &NamedValue {
+                name: "w",
+                ty: T::SCHEMA,
             },
         ]),
     };

@@ -1,0 +1,63 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# For a chip, so it needs settings of its own.
+exclude = ["boards"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ChanceCuddeback/Trimline"
+
+[workspace.dependencies]
+nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
+skeg = { git = "https://github.com/ChanceCuddeback/Skeg", rev = "7191132dfbb610dc326b3a2d452465d65d3ee276" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+# Default groups, stated explicitly (lint-clippy-groups).
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+
+# Pedantic as baseline, minus the lints that fight numerical code (lint-pedantic-selective).
+pedantic = { level = "warn", priority = -1 }
+cast_precision_loss = "allow"      # usize -> f64 for sample counts/indices is routine
+cast_possible_truncation = "allow" # f64 -> usize for grid sizes, checked by construction
+cast_sign_loss = "allow"
+many_single_char_names = "allow"   # the formulas are easier to compare with the literature
+similar_names = "allow"            # e.g. `kr`/`kf`, `xs`/`ys`
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"       # errors are dimension/convergence failures; `# Panics` stays on
+must_use_candidate = "allow"
+too_many_lines = "allow"
+
+# Selected nursery lints (lint-clippy-nursery-selected).
+use_self = "warn"
+redundant_clone = "warn"
+or_fun_call = "warn"
+branches_sharing_code = "warn"
+
+# Selected restriction lints.
+dbg_macro = "warn"
+todo = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+
+[profile.dev]
+# Simulated worlds are painfully slow without optimization.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

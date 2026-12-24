@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  emulated:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: boards/emulated
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --target thumbv7em-none-eabihf && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends qemu-system-arm
+      - run: timeout 120 cargo run --release --target thumbv7em-none-eabihf

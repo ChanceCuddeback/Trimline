@@ -1,6 +1,6 @@
 //! Whether the description of a type fits what is sent.
 #![cfg(all(feature = "postcard-schema", feature = "serde"))]
-#![expect(clippy::float_cmp, reason = "nothing is computed on the way")]
+#![allow(clippy::float_cmp, reason = "nothing is computed on the way")]
 
 use postcard_schema::{
     Schema,

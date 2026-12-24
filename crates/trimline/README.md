@@ -30,8 +30,25 @@ It adds to [Skeg](https://github.com/ChanceCuddeback/Skeg), which has filters an
 | `Heading` | a direction on flat ground | 1 number |
 | `PlanarPose` | a place and a direction on flat ground | 3 numbers |
 
-All of them are states for Skeg's filters and controllers (`Manifold`), and have the exponential, the logarithm and the Jacobians that those need. They
+These four are states for Skeg's filters and controllers (`Manifold`), and have the exponential, the logarithm and the Jacobians that those need. They
 work with `f32`, `f64`, and the numbers with slopes that Skeg's planners use.
+
+| Module | What |
+|---|---|
+| `imu` | a reading of a motion sensor, and a calibration that somebody does by hand, without tools |
+| `attitude` | which way is up, from a gyroscope and an accelerometer, and parts for filters with a compass, a sun sensor or a camera |
+
+```rust
+use skeg::{Controller, Elapsed};
+use trimline::{attitude::{AttitudeFilter, Noise}, imu::Imu};
+
+let mut filter = AttitudeFilter::new(Noise::default());
+
+// Lying on its side: gravity is felt along y and not along z.
+let reading = Imu::from_dps_and_g([0.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0]);
+let attitude = filter.step(&reading, Elapsed::START).expect("gravity can be felt");
+assert!((attitude.roll().to_degrees() - 90.0).abs() < 0.01);
+```
 
 ## Why not just angles or matrices?
 
@@ -44,3 +61,4 @@ library `manif` has the same ideas and conventions.)
 | Feature | What it adds |
 |---|---|
 | `serde` | save and restore |
+| `postcard-schema` | describes the data types, so that a viewer such as that of Surf can show them |

@@ -38,11 +38,12 @@ fn brute_force<T: Real>(grid: &Grid<T>, start: [usize; 2]) -> Vec<Vec<f64>> {
     loop {
         let mut is_done = true;
         for (row, column) in (0..rows).flat_map(|row| (0..columns).map(move |c| (row, c))) {
-            for (r, c) in (0..rows).flat_map(|row| (0..columns).map(move |c| (row, c))) {
-                let is_next = r.abs_diff(row) <= 1 && c.abs_diff(column) <= 1;
+            let near = |at: usize, count: usize| at.saturating_sub(1)..(at + 2).min(count);
+            let next = near(row, rows).flat_map(|r| near(column, columns).map(move |c| (r, c)));
+            for (r, c) in next {
                 // All four around the corner, or both of a straight step.
                 let around = [[column, row], [c, r], [column, r], [c, row]];
-                if !is_next || !around.iter().all(|cell| grid.is_free(*cell)) {
+                if !around.iter().all(|cell| grid.is_free(*cell)) {
                     continue;
                 }
                 let step = if r != row && c != column { SQRT_2 } else { 1.0 };
@@ -62,12 +63,12 @@ fn brute_force<T: Real>(grid: &Grid<T>, start: [usize; 2]) -> Vec<Vec<f64>> {
 fn check_a_star<T: Real + Into<f64>>(digits: f64) {
     let mut rng = Rng(41);
     let (mut found, mut none) = (0, 0);
-    for i in 0..150 {
-        let grid = some_grid::<T>(&mut rng, 11, 8, 0.1 + 0.003 * f64::from(i));
+    for i in 0..600 {
+        let grid = some_grid::<T>(&mut rng, 24, 17, 0.1 + 0.0006 * f64::from(i));
         let mut any = || {
             let cell = [
-                (rng.uniform() * 11.0) as usize,
-                (rng.uniform() * 8.0) as usize,
+                (rng.uniform() * 24.0) as usize,
+                (rng.uniform() * 17.0) as usize,
             ];
             (cell, grid.center(cell))
         };
@@ -93,7 +94,7 @@ fn check_a_star<T: Real + Into<f64>>(digits: f64) {
         let is_clear = |leg: &[Vector2<T>]| grid.is_clear(&leg[0], &leg[1]);
         assert!(route.points.windows(2).all(is_clear));
     }
-    assert!(found > 40 && none > 15, "{found} {none}");
+    assert!(found > 150 && none > 30, "{found} {none}");
 }
 
 #[test]
@@ -255,6 +256,29 @@ fn check_legs<T: Real + Into<f64>>(slack: f64) {
 fn a_leg_is_clear_if_it_touches_no_blocked_cell() {
     check_legs::<f64>(1e-9);
     check_legs::<f32>(1e-4);
+}
+
+/// A leg through the corner of a blocked cell touches it, wherever rounding puts that corner.
+#[test]
+fn a_corner_counts_as_touched() {
+    fn check<T: Real>(size: f64) {
+        let corner = Vector2::new(real(-3.3), real(0.7));
+        for k in 0..60 {
+            let one = |x: usize, y: usize| x == k + k % 2 && y == k + 1 - k % 2;
+            let grid = Grid::<T>::from_fn(62, 62, real(size), corner, one);
+            for reach in 0..=k.min(60 - k) {
+                let (a, b) = ([k - reach; 2], [k + 1 + reach; 2]);
+                assert!(
+                    !grid.is_clear(&grid.center(a), &grid.center(b)),
+                    "{k} {reach}"
+                );
+            }
+        }
+    }
+    for size in [0.1, 0.07, 1.0 / 3.0] {
+        check::<f32>(size);
+        check::<f64>(size);
+    }
 }
 
 /// A square of 10 by 10 around a disk with radius 2 in its middle.
@@ -421,6 +445,42 @@ fn a_car_finds_a_way_that_it_can_drive() {
     let ratio = route.length / around_the_disk();
     println!("a car needs {ratio} times as much");
     assert!(ratio > 1.0 && ratio < 1.25, "{ratio}");
+}
+
+/// Distances that cannot be: everything to the left is less than nothing away.
+struct Nonsense;
+
+impl Space for Nonsense {
+    type Scalar = f64;
+    type State = Vector2<f64>;
+
+    fn distance(&self, from: &Vector2<f64>, to: &Vector2<f64>) -> f64 {
+        if to[0] < from[0] {
+            -1.0
+        } else {
+            (to - from).norm()
+        }
+    }
+
+    fn between(&self, from: &Vector2<f64>, to: &Vector2<f64>, part: f64) -> Vector2<f64> {
+        from.lerp(to, part)
+    }
+
+    fn is_clear(&self, from: &Vector2<f64>, to: &Vector2<f64>) -> bool {
+        Disk.is_clear(from, to)
+    }
+
+    fn sample(&self, random: impl FnMut() -> f64) -> Vector2<f64> {
+        Disk.sample(random)
+    }
+}
+
+#[test]
+fn a_wrong_distance_does_not_make_it_run_in_circles() {
+    let (from, to) = (Vector2::new(-4.0, 0.0), Vector2::new(4.0, 0.0));
+    let mut planner = RrtStar::new(Nonsense, 1.0, 1000, 1);
+    let route = planner.step(&Query { from, to }, NOW).unwrap();
+    legs(&Disk, &route.points);
 }
 
 /// The shortest of all ways that leave out some points.

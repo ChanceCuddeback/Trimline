@@ -87,6 +87,13 @@ fn corners_become_parts_of_circles() {
     let mirrored = Path::<f64, 3>::through(&mirrored, 1.0).unwrap();
     assert!(off(&mirrored.end(), &pose(3.0, -4.0, -FRAC_PI_2)) < 1e-12);
 
+    // Two corners share the line in between.
+    let stairs = [(0.0, 0.0), (2.0, 0.0), (2.0, 5.0), (9.0, 5.0)];
+    let stairs = stairs.map(|(x, y)| Vector2::new(x, y));
+    let path = Path::<f64, 5>::through(&stairs, 1.5).unwrap();
+    assert!((path.length() - (14.0 - 4.0 * 1.5 + 1.5 * PI)).abs() < 1e-12);
+    assert!(off(&path.end(), &pose(9.0, 5.0, 0.0)) < 1e-12);
+
     // As much room as there is, and a bit less.
     assert!(Path::<f64, 3>::through(&points, 3.0).is_some());
     assert!(Path::<f64, 3>::through(&points, 3.001).is_none());
@@ -279,6 +286,49 @@ fn a_small_error_shrinks_as_the_theory_says() {
         let right = 1e-3 * (1.0 + s) * (-s).exp();
         assert!((at.position[1] - right).abs() < 2e-5, "{s}");
     });
+}
+
+/// The angle to the aim shrinks as `exp(-s / L)`, also in a bend and with a large error.
+#[test]
+fn the_angle_to_the_aim_shrinks_as_the_docs_say() {
+    let mut circle = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
+    assert!(circle.push(TAU * 3.0, 1.0 / 3.0));
+    for (y, angle) in [(1.0, 0.0), (-2.0, 0.4), (0.5, -0.5)] {
+        let mut at = pose(0.0, y, angle);
+        let mut follower = PathFollower::new(circle, PACE, 100.0);
+        // Seen from the center, which is at (0, 3).
+        let to_aim = |at: &PlanarPose<f64>| {
+            let from_center = at.position - Vector2::new(0.0, 3.0);
+            let error = 3.0 - from_center.norm();
+            let along = from_center[1].atan2(from_center[0]) + FRAC_PI_2;
+            let aim = Heading::exp(along - (error / PACE.lookahead).atan());
+            let angle: f64 = (aim.inverse() * at.heading).log();
+            angle
+        };
+        let first = to_aim(&at);
+        let step = 1e-3;
+        for i in 0..2000 {
+            let right = first * (-f64::from(i) * step / PACE.lookahead).exp();
+            assert!((to_aim(&at) - right).abs() < 2e-3, "{i} {right}");
+            let drive = follower.step(&at, Elapsed::seconds(0.0)).unwrap();
+            at = at.plus(&(Vector3::new(1.0, 0.0, drive.curvature) * step));
+        }
+    }
+}
+
+#[test]
+fn a_path_goes_straight_on_before_its_start_and_after_its_end() {
+    let mut bend = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
+    assert!(bend.push(FRAC_PI_2, 1.0));
+    let ahead = Vector3::new(2.0, 0.0, 0.0);
+    for at in [pose(-2.0, 0.0, 0.0), bend.end().plus(&ahead)] {
+        let mut follower = PathFollower::new(bend, PACE, 3.0);
+        let drive = follower.step(&at, Elapsed::seconds(0.0)).unwrap();
+        assert!(drive.curvature.abs() < 1e-12, "{drive:?}");
+    }
+    let mut follower = PathFollower::new(bend, PACE, 3.0);
+    let start = follower.step(&pose(0.0, 0.0, 0.0), Elapsed::seconds(0.0));
+    assert!((start.unwrap().curvature - 1.0).abs() < 1e-12);
 }
 
 #[test]

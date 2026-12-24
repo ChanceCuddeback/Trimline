@@ -61,29 +61,39 @@ fn a_step_leads_to_where_it_says() {
 }
 
 /// The Jacobian against what small changes do.
-fn jacobian<const N: usize, X: Manifold<f64, N>>(x: X, turning: usize) {
+fn slopes<const N: usize>(f: impl Fn(&SVector<f64, N>) -> SVector<f64, N>) -> SMatrix<f64, N, N> {
+    let small = 1e-5;
+    SMatrix::from_fn(|row, column| {
+        let mut change = SVector::zeros();
+        change[column] = small;
+        (f(&change)[row] - f(&-change)[row]) / (2.0 * small)
+    })
+}
+
+fn small_changes<const N: usize, X: Manifold<f64, N>>(
+    x: X,
+    turning: usize,
+    right_jacobian: impl Fn(&SVector<f64, N>) -> SMatrix<f64, N, N>,
+) {
     let mut rng = Rng(4);
     for _ in 0..1_000 {
         let a = step::<N>(&mut rng, turning);
         let there = x.plus(&a);
-        let small = 1e-5;
-        let seen = SMatrix::<f64, N, N>::from_fn(|row, column| {
-            let mut change = SVector::zeros();
-            change[column] = small;
-            let (ahead, behind) = (x.plus(&(a + change)), x.plus(&(a - change)));
-            (ahead.minus(&there)[row] - behind.minus(&there)[row]) / (2.0 * small)
-        });
-        let claimed = x.plus_jacobian(&a);
-        assert!((claimed - seen).norm() < 1e-7, "{a}{claimed}{seen}");
+        // Of the step.
+        let seen = slopes(|change| x.plus(&(a + change)).minus(&there));
+        assert!((right_jacobian(&a) - seen).norm() < 1e-7, "{a}{seen}");
+        // Of where it starts.
+        let seen = slopes(|error| x.plus(error).plus(&a).minus(&there));
+        assert!((x.transport(&a) - seen).norm() < 1e-7, "{a}{seen}");
     }
 }
 
 #[test]
-fn a_small_change_of_a_step_does_what_the_jacobian_says() {
-    jacobian::<3, _>(Rotation::identity(), 3);
-    jacobian::<6, _>(Pose::identity(), 3);
-    jacobian::<1, _>(Heading::identity(), 1);
-    jacobian::<3, _>(PlanarPose::identity(), 1);
+fn a_small_change_does_what_the_matrices_say() {
+    small_changes(Rotation::identity(), 3, Rotation::right_jacobian);
+    small_changes(Pose::identity(), 3, Pose::right_jacobian);
+    small_changes::<1, _>(Heading::identity(), 1, |_| SMatrix::identity());
+    small_changes(PlanarPose::identity(), 1, PlanarPose::right_jacobian);
 }
 
 #[test]

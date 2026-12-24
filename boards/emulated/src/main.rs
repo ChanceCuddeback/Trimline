@@ -10,10 +10,10 @@ use cortex_m_semihosting::{
     debug::{self, EXIT_FAILURE, EXIT_SUCCESS},
     hprintln,
 };
-use helicoid::{LieGroup, SE3, SO3, SO3Tangent};
-use helicoid_linalg::Vector;
-use nalgebra::{UnitQuaternion, Vector3};
-use trimline::Rotation;
+use trimline::{
+    Manifold, Pose, Rotation,
+    nalgebra::{Vector3, Vector6},
+};
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
@@ -36,47 +36,48 @@ fn cost<T>(what: &str, mut work: impl FnMut(usize) -> T) {
 
 #[entry]
 fn main() -> ! {
-    let mut timer = cortex_m::Peripherals::take().unwrap().SYST;
+    let mut timer = cortex_m::Peripherals::take()
+        .expect("nobody else took them")
+        .SYST;
     timer.set_clock_source(SystClkSource::Core);
     timer.set_reload(0x00FF_FFFF);
     timer.clear_current();
     timer.enable_counter();
 
+    // From small turns to large ones.
     let turns: [Vector3<f32>; 64] =
         core::array::from_fn(|i| Vector3::new(0.7, -0.4, 0.55) * ((i + 1) as f32 / 25.0));
-    let small: [Vector3<f32>; 64] = core::array::from_fn(|i| turns[i] * 0.01);
-    let theirs = |t: &Vector3<f32>| SO3Tangent { phi: Vector([t[0], t[1], t[2]]) };
+    let steps: [Vector6<f32>; 64] = core::array::from_fn(|i| {
+        let (movement, turn) = (turns[63 - i], turns[i]);
+        Vector6::from_fn(|k, _| if k < 3 { movement[k] } else { turn[k - 3] })
+    });
+    let rotations = turns.map(|turn| Rotation::exp(&turn));
+    let poses = steps.map(|step| Pose::exp(&step));
 
-    hprintln!("ours:");
-    let ours: [Rotation<f32>; 64] = core::array::from_fn(|i| Rotation::exp(&turns[i]));
+    hprintln!("Rotation");
     cost("exp", |i| Rotation::exp(&turns[i]));
-    cost("exp of a small turn", |i| Rotation::exp(&small[i]));
-    cost("log", |i| ours[i].log());
-    cost("right Jacobian", |i| Rotation::right_jacobian(&turns[i]));
-    cost("its inverse", |i| Rotation::right_jacobian_inverse(&turns[i]));
-    cost("one after the other", |i| ours[i] * ours[63 - i]);
-    cost("a vector", |i| ours[i].act(&turns[63 - i]));
+    cost("log", |i| rotations[i].log());
+    cost("right_jacobian", |i| Rotation::right_jacobian(&turns[i]));
+    cost("right_jacobian_inverse", |i| {
+        Rotation::right_jacobian_inverse(&turns[i])
+    });
+    cost("product", |i| rotations[i] * rotations[63 - i]);
+    cost("act", |i| rotations[i].act(&turns[63 - i]));
+    cost("plus", |i| rotations[i].plus(&turns[63 - i]));
+    cost("minus", |i| rotations[i].minus(&rotations[63 - i]));
+    cost("between", |i| Rotation::between(&turns[i], &turns[63 - i]));
 
-    hprintln!("helicoid:");
-    let h: [SO3<f32>; 64] = core::array::from_fn(|i| SO3::exp(&theirs(&turns[i])));
-    cost("exp", |i| SO3::exp(&theirs(&turns[i])));
-    cost("exp of a small turn", |i| SO3::exp(&theirs(&small[i])));
-    cost("log", |i| h[i].log());
-    cost("right Jacobian", |i| SO3::jr(&theirs(&turns[i])));
-    cost("its inverse", |i| SO3::jr_inv(&theirs(&turns[i])));
-    cost("one after the other", |i| h[i] * h[63 - i]);
-    cost("a vector", |i| h[i] * theirs(&turns[63 - i]).phi);
-    let poses: [SE3<f32>; 64] =
-        core::array::from_fn(|i| SE3::from_rt(h[i], theirs(&turns[63 - i]).phi));
-    cost("log of a pose", |i| poses[i].log());
-
-    hprintln!("nalgebra:");
-    let n: [UnitQuaternion<f32>; 64] =
-        core::array::from_fn(|i| UnitQuaternion::from_scaled_axis(turns[i]));
-    cost("exp", |i| UnitQuaternion::from_scaled_axis(turns[i]));
-    cost("log", |i| n[i].scaled_axis());
-    cost("one after the other", |i| n[i] * n[63 - i]);
-    cost("a vector", |i| n[i] * turns[63 - i]);
+    hprintln!("Pose");
+    cost("exp", |i| Pose::exp(&steps[i]));
+    cost("log", |i| poses[i].log());
+    cost("right_jacobian", |i| Pose::right_jacobian(&steps[i]));
+    cost("right_jacobian_inverse", |i| {
+        Pose::right_jacobian_inverse(&steps[i])
+    });
+    cost("product", |i| poses[i] * poses[63 - i]);
+    cost("act", |i| poses[i].act(&turns[63 - i]));
+    cost("plus", |i| poses[i].plus(&steps[63 - i]));
+    cost("minus", |i| poses[i].minus(&poses[63 - i]));
 
     debug::exit(EXIT_SUCCESS);
     loop {}

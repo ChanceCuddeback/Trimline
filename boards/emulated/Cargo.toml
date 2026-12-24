@@ -18,15 +18,17 @@ bench = false
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"
 cortex-m-semihosting = "0.5"
-helicoid = "=0.0.17"
-helicoid-linalg = "=0.0.17"
-nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
 trimline = { path = "../../crates/trimline" }
 
 [lints.rust]
 missing_docs = "warn"
 # Not "forbid": the macros for the start of the program contain some.
 unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Small numbers, which fit.
+cast_precision_loss = "allow"
 
 [profile.release]
 debug = 2

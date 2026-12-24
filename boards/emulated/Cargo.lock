@@ -122,9 +122,6 @@ dependencies = [
  "cortex-m",
  "cortex-m-rt",
  "cortex-m-semihosting",
- "helicoid",
- "helicoid-linalg",
- "nalgebra",
  "trimline",
 ]
 
@@ -181,24 +178,6 @@ checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
 dependencies = [
  "hash32",
  "stable_deref_trait",
-]
-
-[[package]]
-name = "helicoid"
-version = "0.0.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d29add9943e0be23c460429c3504f5ca8e1382ec67f4008dc41ceaecf682ac1"
-dependencies = [
- "helicoid-linalg",
-]
-
-[[package]]
-name = "helicoid-linalg"
-version = "0.0.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db63ce655d026f0dd6860e0face6cc939075a70ebaa1a9a2412fbb5211ba0399"
-dependencies = [
- "libm",
 ]
 
 [[package]]
@@ -334,7 +313,7 @@ dependencies = [
 [[package]]
 name = "skeg"
 version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Skeg?rev=7191132dfbb610dc326b3a2d452465d65d3ee276#7191132dfbb610dc326b3a2d452465d65d3ee276"
+source = "git+https://github.com/ChanceCuddeback/Skeg?rev=f2a0fcb#f2a0fcb20f2c56e88d06c1db493a891f5f304c90"
 dependencies = [
  "heapless",
  "nalgebra",

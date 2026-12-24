@@ -10,9 +10,14 @@ readme = "README.md"
 keywords = ["robotics", "attitude", "lie-group", "guidance", "embedded"]
 categories = ["science::robotics", "embedded", "no-std", "no-std::no-alloc"]
 
+[features]
+# Save and restore rotations and poses, or send them.
+serde = ["dep:serde", "nalgebra/serde-serialize-no-std", "skeg/serde"]
+
 [dependencies]
 nalgebra.workspace = true
 num-traits = { version = "0.2", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive"], optional = true }
 skeg.workspace = true
 
 # To compare with. A library of the same groups by somebody else.

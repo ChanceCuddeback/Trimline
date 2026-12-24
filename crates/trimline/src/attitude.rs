@@ -543,29 +543,16 @@ impl<T: Real> AttitudeFilter<T> {
         let shared = FloatCore::min(shared, real(1e6));
         let noise = Matrix2::identity() * (gravity_variance(accel, push) * shared);
 
-        // The state is the error, which is 0 as far as anyone knows. Both sensors share their
-        // timestamp, so if that is off, they still fit together.
-        let error = Estimate::new(Vector6::zeros(), known.covariance);
-        let correction = Prediction::on_time(&error)
+        // Both sensors share their timestamp, so if that is off, they still fit together.
+        let estimate = Estimate::new(Pair(known.orientation, known.bias), known.covariance);
+        let correction = Prediction::on_time(&estimate)
             .only(if still { 6 } else { 3 })
             .correct(residual, jacobian, noise, &mut Offset::default());
         let fused = correction.fused();
-        if fused.verdict.accepted {
-            let error = fused.estimate.mean;
-            let angle: Vector3<T> = error.fixed_rows::<3>(0).into_owned();
-            let turn = Rotation::exp(&angle);
-            known.orientation = known.orientation * turn;
-            known.bias += error.fixed_rows::<3>(3);
-            // The errors are now seen from the corrected orientation. Turning them all the way keeps
-            // the yaw's error around the new vertical. With half of the turn, as some textbooks have
-            // it, part of that error would look like tilt. The next reading would correct it, and the
-            // filter would slowly believe to know the yaw, and the offset around the vertical axis.
-            let mut change = Matrix6::identity();
-            change
-                .fixed_view_mut::<3, 3>(0, 0)
-                .copy_from(&turn.inverse().matrix());
-            known.covariance = symmetric(change * fused.estimate.covariance * change.transpose());
-        }
+        // It is the same as before if the reading made no sense.
+        let Estimate { mean, covariance } = fused.estimate;
+        Pair(known.orientation, known.bias) = mean;
+        known.covariance = covariance;
         fused.verdict
     }
 }

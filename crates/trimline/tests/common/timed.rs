@@ -1,7 +1,7 @@
 //! Hands a controller its readings with timestamps, as Surf does.
 #![allow(dead_code, reason = "not every test needs all of it")]
 
-use skeg::{Controller, Elapsed};
+use skeg::{Controller, Elapsed, real::Real};
 
 /// In µs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,7 +40,7 @@ pub(crate) struct Timed<C> {
     last: Option<u64>,
 }
 
-impl<C: Controller> Timed<C> {
+impl<C: Controller<Scalar: Real>> Timed<C> {
     pub(crate) const fn new(controller: C) -> Self {
         Self {
             controller,
@@ -52,7 +52,10 @@ impl<C: Controller> Timed<C> {
     pub(crate) fn ride(&mut self, input: Sample<C::Input>) -> Option<Sample<C::Output>> {
         let seconds = |micros: u64| skeg::real::real::<C::Scalar>(micros as f64 * 1e-6);
         let since = input.at.checked_sub(self.last.unwrap_or(input.at))?;
-        let time = Elapsed::seconds(seconds(since)).give_or_take(seconds(input.give_or_take));
+        let time = Elapsed {
+            since_last: seconds(since),
+            give_or_take: seconds(input.give_or_take),
+        };
         let output = self.controller.step(&input.value, time)?;
         self.last = Some(input.at);
         Some(Sample::new(input.at, output))

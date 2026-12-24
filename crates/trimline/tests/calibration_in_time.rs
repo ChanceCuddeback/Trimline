@@ -113,11 +113,11 @@ impl Bench {
             gyro: truth.gyro + self.truth.gyro_offset + self.rng.vector(0.003),
             accel: accel + self.truth.accel_offset + self.rng.vector(0.02),
         };
-        Sample::new((self.micros), value)
+        Sample::new(self.micros, value)
     }
 
     fn start(&self, calibrator: &mut Calibrate<f64>) -> Progress<f64> {
-        let start = Sample::new((self.micros), Start);
+        let start = Sample::new(self.micros, Start);
         calibrator.ride(Either::Second(start)).unwrap().value
     }
 
@@ -534,7 +534,7 @@ fn single_precision_gives_the_same() {
         ups.extend(edges());
         let mut double = Calibrate::new(Calibrator::<f64>::new().with_poses(18));
         let mut single = Calibrate::new(Calibrator::<f32>::new().with_poses(18));
-        let start = Sample::new((0), Start);
+        let start = Sample::new(0, Start);
         double.ride(Either::Second(start));
         single.ride(Either::Second(start));
         let mut results = (None, None);

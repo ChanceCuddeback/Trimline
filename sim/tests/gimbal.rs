@@ -7,7 +7,7 @@ mod rig;
 fn worst(motors_on: bool) -> [f64; 2] {
     let moments = rig::run(12, motors_on);
     let late = moments.iter().filter(|moment| moment.time > 4.0);
-    let mut all = [0.0; 2];
+    let mut all = [0.0_f64; 2];
     for moment in late {
         assert!((moment.platform - moment.believed).abs() < 1.0);
         all = [all[0].max(moment.base), all[1].max(moment.platform)];

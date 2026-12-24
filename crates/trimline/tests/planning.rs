@@ -527,5 +527,5 @@ fn a_shortened_way_is_the_best_choice_of_points() {
     let line: Vec<_> = (0..50).map(|i| empty.center([i, i])).collect();
     assert_eq!(shorten(&empty, &line), [line[0], line[49]]);
     assert_eq!(shorten(&empty, &line[..1]), line[..1]);
-    assert!(shorten(&empty, &[]).is_empty());
+    assert_eq!(shorten(&empty, &[]).len(), 0);
 }

@@ -96,12 +96,12 @@ fn corners_become_parts_of_circles() {
 
     // As much room as there is, and a bit less.
     assert!(Path::<f64, 3>::through(&points, 3.0).is_some());
-    assert!(Path::<f64, 3>::through(&points, 3.001).is_none());
+    assert_eq!(Path::<f64, 3>::through(&points, 3.001), None);
     // Not enough parts, only one point, and turning around on the spot.
-    assert!(Path::<f64, 2>::through(&points, 1.0).is_none());
-    assert!(Path::<f64, 3>::through(&points[1..3], 1.0).is_none());
+    assert_eq!(Path::<f64, 2>::through(&points, 1.0), None);
+    assert_eq!(Path::<f64, 3>::through(&points[1..3], 1.0), None);
     let back = [points[0], points[1], points[0]];
-    assert!(Path::<f64, 3>::through(&back, 0.1).is_none());
+    assert_eq!(Path::<f64, 3>::through(&back, 0.1), None);
 }
 
 #[test]
@@ -177,8 +177,8 @@ fn dubins_agrees_with_geometry() {
     // The same place in single precision, far away from the middle of the world.
     let here = PlanarPose::new(Vector2::new(123.4_f32, -567.8), Heading::exp(0.7));
     assert!(Path::dubins(&here, &here, 1.0).unwrap().length() < 1e-5);
-    assert!(Path::dubins(&here, &here, 0.0).is_none());
-    assert!(Path::dubins(&here, &here, f32::NAN).is_none());
+    assert_eq!(Path::dubins(&here, &here, 0.0), None);
+    assert_eq!(Path::dubins(&here, &here, f32::NAN), None);
 }
 
 #[test]

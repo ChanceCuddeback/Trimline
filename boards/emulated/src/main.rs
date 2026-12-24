@@ -10,9 +10,12 @@ use cortex_m_semihosting::{
     debug::{self, EXIT_FAILURE, EXIT_SUCCESS},
     hprintln,
 };
+use skeg::{Controller, Elapsed};
 use trimline::{
-    Manifold, Pose, Rotation,
-    nalgebra::{Vector3, Vector6},
+    Heading, Manifold, PlanarPose, Pose, Rotation,
+    guidance::{LineFollower, Pace, Path, PathFollower},
+    nalgebra::{Vector2, Vector3, Vector6},
+    trajectory::{Limits, Line, Motion, Quintic, Trajectory},
 };
 
 #[panic_handler]
@@ -81,8 +84,70 @@ fn main() -> ! {
     cost("plus", |i| poses[i].plus(&steps[63 - i]));
     cost("minus", |i| poses[i].minus(&poses[63 - i]));
 
+    guidance(&turns);
+
     debug::exit(EXIT_SUCCESS);
     loop {
         cortex_m::asm::wfi();
     }
+}
+
+/// Trajectories, paths and followers, between places that are a few m apart.
+fn guidance(places: &[Vector3<f32>; 64]) {
+    hprintln!("Trajectories in 3D");
+    let limits = Limits {
+        speed: 1.0,
+        acceleration: 2.0,
+        jerk: 10.0,
+    };
+    let origin = Vector3::zeros();
+    cost("Line::new", |i| Line::new(origin, places[i], &limits));
+    let line = Line::new(origin, places[63], &limits).expect("it is finite");
+    // Over the whole time.
+    let part = |i: usize| i as f32 / 63.0;
+    cost("Line::sample", |i| line.sample(part(i) * line.duration()));
+    let ends = places.map(|place| Motion {
+        position: place,
+        velocity: place,
+        acceleration: place,
+    });
+    cost("Quintic::new", |i| {
+        Quintic::new(&ends[i], &ends[63 - i], 2.0)
+    });
+    let quintic = Quintic::new(&ends[0], &ends[63], 2.0).expect("it is finite");
+    cost("Quintic::sample", |i| quintic.sample(part(i) * 2.0));
+
+    hprintln!("Paths and followers");
+    let poses: [PlanarPose<f32>; 64] = core::array::from_fn(|i| {
+        let place = places[i * 29 % 64];
+        PlanarPose::new(
+            Vector2::new(place[0], place[1]) * 3.0,
+            Heading::exp(i as f32),
+        )
+    });
+    cost("Path::dubins", |i| {
+        Path::dubins(&poses[i], &poses[63 - i], 1.0)
+    });
+    let path = Path::dubins(&poses[1], &poses[62], 1.0).expect("it is finite");
+    cost("Path::closest, 3 parts", |i| {
+        path.closest(&poses[i].position)
+    });
+    let pace = Pace {
+        speed: 1.0,
+        lookahead: 0.5,
+        braking: 1.0,
+    };
+    let time = Elapsed::seconds(0.01);
+    let mut follower = PathFollower::new(path, pace, 2.0);
+    // Along the path, a bit next to it.
+    let aside = PlanarPose::new(Vector2::new(0.0, 0.1), Heading::exp(0.1));
+    let near: [PlanarPose<f32>; 64] =
+        core::array::from_fn(|i| path.pose_at(part(i) * path.length()) * aside);
+    cost("PathFollower::step, 3 parts", |i| {
+        follower.step(&near[i], time)
+    });
+    let mut follower = LineFollower::new(origin, places[63], pace);
+    cost("LineFollower::step", |i| {
+        follower.step(&ends[i].position, time)
+    });
 }

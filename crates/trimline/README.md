@@ -33,6 +33,16 @@ It adds to [Skeg](https://github.com/ChanceCuddeback/Skeg), which has filters an
 All of them are states for Skeg's filters and controllers (`Manifold`), and have the exponential, the logarithm and the Jacobians that those need. They
 work with `f32`, `f64`, and the numbers with slopes that Skeg's planners use.
 
+Then there are modules:
+
+| Module | What |
+|---|---|
+| `trajectory` | where to be at which time: straight lines with limits for speed, acceleration and jerk, and smooth ways between two motions |
+| `guidance` | paths of straight lines and arcs, the shortest path for a car, and followers for robots on the ground (`PathFollower`) and in the air (`LineFollower`) |
+| `planning` | ways around obstacles, on a map (`AStar`) or in any space (`RrtStar`). It needs a heap, so turn on the feature `alloc`. |
+
+The followers and planners are controllers of Skeg. So Surf can run them, and a planner can work in small portions next to something urgent.
+
 ## Why not just angles or matrices?
 
 Three angles have positions in which they stop working, and jump after a full turn. Two rotations cannot be added or averaged by their numbers. The types in here
@@ -43,4 +53,5 @@ library `manif` has the same ideas and conventions.)
 
 | Feature | What it adds |
 |---|---|
-| `serde` | save and restore |
+| `alloc` | `planning`, for computers and chips with a heap |
+| `serde` | save and restore rotations and poses |

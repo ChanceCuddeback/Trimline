@@ -14,18 +14,27 @@ categories = ["science::robotics", "embedded", "no-std", "no-std::no-alloc"]
 # Planning, which needs a heap.
 alloc = []
 # Save and restore rotations and poses, or send them.
-serde = ["dep:serde", "nalgebra/serde-serialize-no-std", "skeg/serde"]
+serde = ["dep:serde", "heapless/serde", "nalgebra/serde-serialize-no-std", "skeg/serde"]
+# Describes the data types to a viewer.
+postcard-schema = ["dep:postcard-schema", "skeg/postcard-schema"]
 
 [dependencies]
+crc = "3"
+heapless = "0.9"
 nalgebra.workspace = true
 num-traits = { version = "0.2", default-features = false }
+postcard-schema = { version = "0.2.6", features = ["derive"], optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
 skeg.workspace = true
 
-# To compare with. A library of the same groups by somebody else.
 [dev-dependencies]
+# To compare with. A library of the same groups by somebody else.
 helicoid = "=0.0.17"
 helicoid-linalg = "=0.0.17"
+# To check that the description of a type fits what is sent.
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+postcard-schema = "0.2.6"
+serde = { version = "1", default-features = false }
 
 [lints]
 workspace = true

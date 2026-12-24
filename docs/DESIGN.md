@@ -48,3 +48,20 @@ On the ground, the curvature of the path and the turning of the aim get added in
 `AStar` measures lengths in whole numbers, with 239 / 169 in place of √2. So nothing gets rounded, the order of the search is the same everywhere, and the result is
 within 0.001 % of the shortest one. `RrtStar` has its own random numbers from a seed, so that a recording gives the same result again. Its neighbors are the closest ones by
 count and not by distance, because then it does not have to know the volume or the number of dimensions of the space.
+## A body steps in the turn vector of each step (December 2026)
+
+`Body::step` uses the `rk4` of Skeg for the position, the velocity, the turning rate, and the turn vector since the start of the step. Only at the end, that vector
+becomes a rotation. So the result always is one, the error has fourth order, and there is no second solver to test. A quaternion as four plain numbers would have to be
+corrected after each step.
+
+Velocity is along the axes of the world, because then gravity and flying straight on are simple. Force is along those of the body, because that is where motors are.
+
+## Pointing works with turn vectors, and gets its target with each input (December 2026)
+
+- **The error is the turn vector to the target,** and not the vector part of a quaternion, or of a matrix. Both grow more slowly than the angle, and the
+  one of a matrix shrinks beyond a quarter turn. With a turn vector, the angle follows the same spring and damper for any size of the turn, so the bandwidth is what was asked for.
+- **It is not a `StateFeedback` of Skeg,** although the gains are the same. The limits have to come after the torque that the inertia and the target add, and the rate of the
+  target has to be turned to the axes of the body.
+- **The target is part of the input,** as for the `Pid` of Skeg. A recording of the inputs is enough to repeat everything. That is also why `Pointing` is no `Policy`: it would
+  need to have a target inside.
+- **There is no integral.** Together with torque limits and large turns, it would need a rule for when to stop. A filter that estimates the torque from outside is the better place.

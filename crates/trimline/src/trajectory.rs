@@ -25,7 +25,7 @@ use skeg::real::{Real, all_finite, real};
 
 /// What a body does at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Motion<T, const N: usize> {
+pub struct Moment<T, const N: usize> {
     /// In m.
     pub position: SVector<T, N>,
     /// In m/s.
@@ -34,7 +34,7 @@ pub struct Motion<T, const N: usize> {
     pub acceleration: SVector<T, N>,
 }
 
-impl<T: Real, const N: usize> Motion<T, N> {
+impl<T: Real, const N: usize> Moment<T, N> {
     /// It does not move.
     #[must_use]
     pub fn at_rest(position: SVector<T, N>) -> Self {
@@ -61,7 +61,7 @@ pub trait Trajectory<T, const N: usize> {
     /// in time.
     ///
     /// `None` if the time is NaN, or if there is nothing in it.
-    fn sample(&self, time: T) -> Option<Motion<T, N>>;
+    fn sample(&self, time: T) -> Option<Moment<T, N>>;
 }
 
 /// `time` if it is between 0 and `duration`, or else the closest one that is. `None` for NaN.
@@ -207,7 +207,7 @@ impl<T: Real, const N: usize> Trajectory<T, N> for Line<T, N> {
         self.duration
     }
 
-    fn sample(&self, time: T) -> Option<Motion<T, N>> {
+    fn sample(&self, time: T) -> Option<Moment<T, N>> {
         let time = within(time, self.duration)?;
         let left = self.duration - time;
         // The second half is the first one backwards. Counted from the end, so that it ends exactly there.
@@ -218,7 +218,7 @@ impl<T: Real, const N: usize> Trajectory<T, N> for Line<T, N> {
             let (distance, speed, acceleration) = self.first_half(left);
             (self.to - self.direction * distance, speed, -acceleration)
         };
-        Some(Motion {
+        Some(Moment {
             position,
             velocity: self.direction * speed,
             acceleration: self.direction * acceleration,
@@ -247,7 +247,7 @@ impl<T: Real, const N: usize> Quintic<T, N> {
     ///
     /// `None` if a number is not finite, or if the duration is not above 0.
     #[must_use]
-    pub fn new(from: &Motion<T, N>, to: &Motion<T, N>, duration: T) -> Option<Self> {
+    pub fn new(from: &Moment<T, N>, to: &Moment<T, N>, duration: T) -> Option<Self> {
         if !(from.is_finite() && to.is_finite() && duration > T::zero()) {
             return None;
         }
@@ -285,7 +285,7 @@ impl<T: Real, const N: usize> Trajectory<T, N> for Quintic<T, N> {
         self.duration
     }
 
-    fn sample(&self, time: T) -> Option<Motion<T, N>> {
+    fn sample(&self, time: T) -> Option<Moment<T, N>> {
         let part = within(time, self.duration)? / self.duration;
         let [a, b, c, d, e, f] = &self.coefficients;
         let k = |factor: f64| real::<T>(factor);
@@ -295,7 +295,7 @@ impl<T: Real, const N: usize> Trajectory<T, N> for Quintic<T, N> {
                 + b;
         let acceleration =
             ((f * (k(20.0) * part) + e * k(12.0)) * part + d * k(6.0)) * part + c * k(2.0);
-        Some(Motion {
+        Some(Moment {
             position,
             velocity: velocity / self.duration,
             acceleration: acceleration / (self.duration * self.duration),
@@ -352,7 +352,7 @@ impl<T: Real, const N: usize, S: Trajectory<T, N>, const K: usize> Trajectory<T,
             .fold(T::zero(), |sum, part| sum + part.duration())
     }
 
-    fn sample(&self, time: T) -> Option<Motion<T, N>> {
+    fn sample(&self, time: T) -> Option<Moment<T, N>> {
         let (mut left, mut last) = (time, None);
         for part in self.parts.iter().flatten() {
             let duration = part.duration();

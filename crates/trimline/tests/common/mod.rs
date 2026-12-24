@@ -1,6 +1,5 @@
 //! What several tests need.
-// Not each of them needs everything.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "not every test needs all of it")]
 
 use std::f64::consts::PI;
 

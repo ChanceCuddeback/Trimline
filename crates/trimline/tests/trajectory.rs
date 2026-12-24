@@ -6,7 +6,7 @@ use common::Rng;
 use skeg::real::{Real, real};
 use trimline::{
     nalgebra::{SVector, Vector1, Vector3},
-    trajectory::{Chain, Limits, Line, Motion, Quintic, Trajectory},
+    trajectory::{Chain, Limits, Line, Moment, Quintic, Trajectory},
 };
 
 fn limits(speed: f64, acceleration: f64, jerk: f64) -> Limits<f64> {
@@ -149,7 +149,7 @@ fn a_quintic_finds_the_polynomial_again() {
     for _ in 0..200 {
         let c: [Vector3<f64>; 6] = core::array::from_fn(|_| rng.vector(1.0));
         // Written out by hand, power by power.
-        let truth = |t: f64| Motion {
+        let truth = |t: f64| Moment {
             position: c[0]
                 + c[1] * t
                 + c[2] * t.powi(2)
@@ -181,9 +181,9 @@ fn a_quintic_finds_the_polynomial_again() {
 #[test]
 fn a_quintic_from_rest_to_rest_is_as_fast_as_the_docs_say() {
     let (from, to) = (Vector1::new(1.0_f64), Vector1::new(4.0));
-    let way = Quintic::new(&Motion::at_rest(from), &Motion::at_rest(to), 2.0).unwrap();
+    let way = Quintic::new(&Moment::at_rest(from), &Moment::at_rest(to), 2.0).unwrap();
     moves_as_it_says(&way, 1e-10);
-    let highest = |f: fn(&Motion<f64, 1>) -> f64| {
+    let highest = |f: fn(&Moment<f64, 1>) -> f64| {
         (0..=10_000)
             .map(|i| f(&way.sample(f64::from(i) * 2e-4).unwrap()))
             .fold(0.0, f64::max)
@@ -195,15 +195,15 @@ fn a_quintic_from_rest_to_rest_is_as_fast_as_the_docs_say() {
 
 #[test]
 fn a_chain_goes_on_without_a_jump() {
-    let turn = Motion {
+    let turn = Moment {
         position: Vector3::new(1.0, 2.0, 0.0),
         velocity: Vector3::new(0.5, -0.5, 0.1),
         acceleration: Vector3::new(0.0, 0.3, 0.0),
     };
     let ends = [
-        Motion::at_rest(Vector3::zeros()),
+        Moment::at_rest(Vector3::zeros()),
         turn,
-        Motion::at_rest(Vector3::new(3.0, 0.0, 1.0)),
+        Moment::at_rest(Vector3::new(3.0, 0.0, 1.0)),
     ];
     let first = Quintic::new(&ends[0], &ends[1], 1.5_f64).unwrap();
     let second = Quintic::new(&ends[1], &ends[2], 2.5).unwrap();
@@ -232,7 +232,7 @@ fn nonsense_gives_nothing() {
         assert_eq!(Line::new(a, b, &limits(bad, 1.0, 1.0)), None);
         assert_eq!(Line::new(a, b, &limits(1.0, bad, 1.0)), None);
         assert_eq!(Line::new(a, b, &limits(1.0, 1.0, bad)), None);
-        let rest = (Motion::at_rest(a), Motion::at_rest(b));
+        let rest = (Moment::at_rest(a), Moment::at_rest(b));
         assert_eq!(Quintic::new(&rest.0, &rest.1, bad), None);
     }
 }

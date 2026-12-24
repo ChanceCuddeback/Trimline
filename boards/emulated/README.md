@@ -23,6 +23,16 @@ Counted in December 2026 with Rust 1.101, in `f32`, optimized for speed. Average
 | `minus` | 192 | 408 |
 | `between` two directions | 295 | |
 
+Bodies and pointing, with an inertia that has numbers outside of the diagonal:
+
+| | Instructions |
+|---|---|
+| `Body::step`, with a constant wrench | 1878 |
+| `Pointing::command` | 386 |
+| `aim` | 380 |
+| `Slew::new` | 397 |
+| `Slew::at` | 220 |
+
 The emulator counts instructions, not clock cycles. A Cortex-M4F needs one cycle for most of them and up to 14 for some, and slow flash adds to that. Expect one to two
 times as many cycles. A chip without a floating point unit needs many times more.
 

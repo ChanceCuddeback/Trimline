@@ -2,8 +2,10 @@
 #![no_std]
 
 pub mod attitude;
+pub mod body;
 pub mod imu;
 mod planar;
+pub mod pointing;
 mod pose;
 mod rotation;
 mod scalar;

@@ -14,7 +14,7 @@ bodies, pointing, guidance and planning.
 - **Kinds of sensors and vehicles, not products.** A model of a gyroscope belongs in here, a driver for one does not. Numbers of a particular
   machine are for its own project.
 - **Computers get more, chips never pay for it.** `alloc` and `std` are features that add things and never change a result. What needs large
-  dependencies, such as a simulator, is a crate of its own.
+  dependencies, such as a simulator, is a crate of its own: `sim`. The library never depends on it.
 
 ## Rules
 
@@ -41,7 +41,7 @@ cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 ```
 
-CI also builds for four kinds of chips, and runs `boards/emulated` in an emulator.
+CI also builds for four kinds of chips, runs `boards/emulated` in an emulator, and tests `sim`, which needs MuJoCo. See its README.
 
 ## Branches
 

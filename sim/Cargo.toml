@@ -13,6 +13,8 @@ readme = "README.md"
 publish = false
 
 [features]
+# Downloads MuJoCo while building and links it in. See the README for where it comes from.
+download = ["mujoco-rs/download-static-mujoco"]
 # Lets riders of Surf run in the simulation, with its simulated clock.
 surf = ["dep:crabsurf", "dep:embassy-time"]
 

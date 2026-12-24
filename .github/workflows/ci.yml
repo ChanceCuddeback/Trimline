@@ -51,6 +51,34 @@ jobs:
       - run: cargo test --locked --workspace --all-features
       - run: cargo test --locked -p trimline
 
+  # The library in a world that somebody else computes.
+  sim:
+    name: sim
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sim
+    env:
+      MUJOCO: 3.17.0
+      SHA256: b3246fc698ca27e05ce36047fe2b6866fe23c9e95a26b3a84dd48f011b85e3e4
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy --component rustfmt && rustup default stable
+      - name: Get MuJoCo
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/mujoco.tar.gz" \
+            "https://github.com/google-deepmind/mujoco/releases/download/$MUJOCO/mujoco-$MUJOCO-linux-x86_64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/mujoco.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/mujoco.tar.gz" --directory "$RUNNER_TEMP"
+          echo "MUJOCO_DYNAMIC_LINK_DIR=$RUNNER_TEMP/mujoco-$MUJOCO/lib" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/mujoco-$MUJOCO/lib" >> "$GITHUB_ENV"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --features surf
+      - run: cargo test --locked --features surf
+      - run: cargo test --locked
+      - name: Try the feature that downloads MuJoCo by itself
+        run: env -u MUJOCO_DYNAMIC_LINK_DIR -u LD_LIBRARY_PATH cargo test --locked --features download --test truth
+
   # Proves that the library builds without `std`, for real chips.
   embedded:
     name: embedded (${{ matrix.target }})

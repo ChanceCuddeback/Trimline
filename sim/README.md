@@ -1,1 +1,81 @@
 # trimline-sim
+
+Simulated bodies and sensors for [Trimline](https://github.com/ChanceCuddeback/Trimline), to try a robot's software before there is a robot. The physics engine
+[MuJoCo](https://mujoco.org) computes the world: contacts, joints, motors, springs and friction. For computers.
+
+```rust
+use trimline_sim::{ImuErrors, RealImu, Simulation};
+use trimline_sim::trimline::{
+    attitude::{AttitudeFilter, Noise},
+    skeg::{Controller, Elapsed},
+};
+
+// A box that falls onto a floor from 10 cm.
+let mut world = Simulation::from_xml(r#"
+<mujoco>
+  <worldbody>
+    <geom type="plane" size="1 1 1"/>
+    <body name="box" pos="0 0 0.2" euler="20 0 0">
+      <freejoint/>
+      <geom type="box" size="0.1 0.1 0.05" mass="0.5"/>
+      <site name="chip"/>
+    </body>
+  </worldbody>
+  <sensor>
+    <gyro name="gyro" site="chip"/>
+    <accelerometer name="accel" site="chip"/>
+  </sensor>
+</mujoco>"#)?;
+let (body, chip) = (world.body("box")?, world.motion_sensor("gyro", "accel")?);
+
+// Its sensor is a cheap one: it scatters, and is a little off.
+let mut sensor = RealImu::new(ImuErrors::cheap(1), 1);
+let mut filter = AttitudeFilter::new(Noise::default());
+let mut seen = None;
+for _ in 0..1000 {
+    world.step();
+    let reading = sensor.read(&world.imu(chip), world.time_step());
+    seen = filter.step(&reading, Elapsed::seconds(world.time_step()));
+}
+
+// Now it lies flat, and the filter knows that. What is left are mostly the sensor's errors.
+let up = seen.ok_or("no reading")?.up();
+assert!(world.pose(body).position.z < 0.051);
+assert!(up.z.acos().to_degrees() < 5.0);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+- **`Simulation`** has bodies, joints, motors and sensors by their name, with the types and conventions of Trimline. For everything else, `Simulation::mujoco` gives you MuJoCo itself.
+- **`RealImu`** adds what is wrong with a real sensor: noise, offsets that wander, scales that are off, limits and steps.
+
+## With riders
+
+With the feature `surf`, a `Simulation` is a world for [Surf](https://github.com/ChanceCuddeback/Surf)'s simulated clock. The riders are the same as on a chip. Only the drivers get
+replaced. [`examples/gimbal`](examples/gimbal) keeps a platform level while its base sways by up to 20 degrees:
+
+```sh
+cargo run --release --features surf,download --example gimbal
+```
+
+A simulated second takes a few milliseconds, and each run gives the same result.
+
+## MuJoCo
+
+You need version 3.17.0 of it. There are two ways:
+
+- **The official one.** Download it from [its releases](https://github.com/google-deepmind/mujoco/releases/tag/3.17.0), unpack it, and set two variables. On a Mac, the second one is
+  `DYLD_LIBRARY_PATH`.
+
+  ```sh
+  export MUJOCO_DYNAMIC_LINK_DIR=/path/to/mujoco-3.17.0/lib
+  export LD_LIBRARY_PATH=/path/to/mujoco-3.17.0/lib
+  ```
+
+- **The feature `download`** needs no setup. But it is a build of the people who make the bindings `mujoco-rs`, and not of MuJoCo's own.
+
+## What to look out for
+
+- **Never use the feature `surf` in a program for a real robot.** Its clock only moves when the simulation says so.
+- **Computing takes no time here,** although it does on a chip. State it in the driver of your motors, as the example does.
+- **A simulation is not a robot.** Motors have delays and play, structures bend, and contacts are only roughly right. If it works here, it can still fail out there. If it fails here, it will
+  hardly work out there.

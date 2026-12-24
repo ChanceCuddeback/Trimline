@@ -65,3 +65,11 @@ Velocity is along the axes of the world, because then gravity and flying straigh
 - **The target is part of the input,** as for the `Pid` of Skeg. A recording of the inputs is enough to repeat everything. That is also why `Pointing` is no `Policy`: it would
   need to have a target inside.
 - **There is no integral.** Together with torque limits and large turns, it would need a rule for when to stop. A filter that estimates the torque from outside is the better place.
+
+## The simulator is a package of its own (December 2026)
+
+`sim` uses [MuJoCo](https://mujoco.org), which many robotics projects use, with contacts, joints and motors. Its bindings `mujoco-rs` need no `unsafe` in our code. It stays outside of
+the workspace for two reasons: it needs a library in C, which nobody who only wants the math should have to install, and Surf's simulated clock must never get into a program with
+a real one.
+
+What it found at once: the attitude filter needs 5 s at rest for its best accuracy, and not 1 s, as its docs said. Our own simulated worlds had rested for 5 s, so nobody noticed.

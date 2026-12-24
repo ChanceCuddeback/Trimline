@@ -45,12 +45,13 @@
 //! |---|---|---|
 //! | 0 | 0.1° | 0.2° |
 //! | 10 cm | 0.2° | 0.3° |
-//! | 20 cm | 0.3° to 0.5° | 0.5° to 1.1° |
+//! | 20 cm | 0.3° to 0.6° | 0.5° to 1.3° |
 //! | 35 cm | 0.4° | 0.8° |
 //!
-//! That is if it **lies still for a second first**, because the filter learns the gyroscope's
-//! offset only then. If it moves from the start, errors of 2° to 4° are normal until it lies still
-//! for the first time. [`Attitude::tilt_sigma`] says so.
+//! That is if it **lies still for 5 seconds first**, because the filter learns the gyroscope's
+//! offset only then. After 1.5 seconds, 2° is typical at 20 cm, and 5° is possible. If it moves from the
+//! start, errors of 2° to 4° are normal until it lies still for the first time. [`Attitude::tilt_sigma`]
+//! says so. With an offset that you [know](AttitudeFilter::with_bias), it need not wait.
 //!
 //! # What it needs
 //!

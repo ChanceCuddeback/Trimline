@@ -1,5 +1,4 @@
 //! The calibration against simulated sensors whose errors are known. `calibration.rs` has
-//! more of these, with timestamps.
 
 mod common;
 

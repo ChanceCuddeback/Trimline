@@ -87,7 +87,7 @@ use num_traits::float::FloatCore;
 use skeg::{
     Controller, Elapsed,
     kalman::{Estimate, Motion, Offset, Prediction, Verdict},
-    nalgebra::{ComplexField, Matrix2, Matrix2x6, Matrix3, Matrix6, Vector2, Vector3, Vector6},
+    nalgebra::{ComplexField, Matrix2, Matrix2x6, Matrix3, Matrix6, Vector2, Vector3},
     real::{Real, all_finite, real, symmetric},
 };
 

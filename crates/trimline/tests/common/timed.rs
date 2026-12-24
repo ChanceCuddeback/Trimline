@@ -8,29 +8,18 @@ use skeg::{Controller, Elapsed, real::Real};
 pub(crate) struct Sample<T> {
     pub(crate) at: u64,
     pub(crate) value: T,
-    give_or_take: u64,
 }
 
 impl<T> Sample<T> {
     pub(crate) const fn new(at: u64, value: T) -> Self {
-        Self {
-            at,
-            value,
-            give_or_take: 0,
-        }
+        Self { at, value }
     }
 
     pub(crate) fn map<U>(self, f: impl FnOnce(T) -> U) -> Sample<U> {
         Sample {
             at: self.at,
             value: f(self.value),
-            give_or_take: self.give_or_take,
         }
-    }
-
-    pub(crate) const fn give_or_take(mut self, micros: u64) -> Self {
-        self.give_or_take = micros;
-        self
     }
 }
 
@@ -49,13 +38,11 @@ impl<C: Controller<Scalar: Real>> Timed<C> {
     }
 
     /// Leaves out what is older than the last one.
+    #[expect(clippy::needless_pass_by_value, reason = "as in Surf")]
     pub(crate) fn ride(&mut self, input: Sample<C::Input>) -> Option<Sample<C::Output>> {
         let seconds = |micros: u64| skeg::real::real::<C::Scalar>(micros as f64 * 1e-6);
         let since = input.at.checked_sub(self.last.unwrap_or(input.at))?;
-        let time = Elapsed {
-            since_last: seconds(since),
-            give_or_take: seconds(input.give_or_take),
-        };
+        let time = Elapsed::seconds(seconds(since));
         let output = self.controller.step(&input.value, time)?;
         self.last = Some(input.at);
         Some(Sample::new(input.at, output))

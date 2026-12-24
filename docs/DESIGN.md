@@ -31,3 +31,21 @@ movement first. `manif` does all of this too, and the paper behind it is a good 
 
 Two differences: a [`Pose`](../crates/trimline/src/pose.rs) keeps its public parts `position` and `rotation`, and there is no `+`. It is called `plus`, because it is not
 the sum of anything.
+
+## A body steps in the turn vector of each step (December 2026)
+
+`Body::step` uses the `rk4` of Skeg for the position, the velocity, the turning rate, and the turn vector since the start of the step. Only at the end, that vector
+becomes a rotation. So the result always is one, the error has fourth order, and there is no second solver to test. A quaternion as four plain numbers would have to be
+corrected after each step.
+
+Velocity is along the axes of the world, because then gravity and flying straight on are simple. Force is along those of the body, because that is where motors are.
+
+## Pointing works with turn vectors, and gets its target with each input (December 2026)
+
+- **The error is the turn vector to the target,** and not the vector part of a quaternion, or of a matrix. Both grow more slowly than the angle, and the
+  one of a matrix shrinks beyond a quarter turn. With a turn vector, the angle follows the same spring and damper for any size of the turn, so the bandwidth is what was asked for.
+- **It is not a `StateFeedback` of Skeg,** although the gains are the same. The limits have to come after the torque that the inertia and the target add, and the rate of the
+  target has to be turned to the axes of the body.
+- **The target is part of the input,** as for the `Pid` of Skeg. A recording of the inputs is enough to repeat everything. That is also why `Pointing` is no `Policy`: it would
+  need to have a target inside.
+- **There is no integral.** Together with torque limits and large turns, it would need a rule for when to stop. A filter that estimates the torque from outside is the better place.

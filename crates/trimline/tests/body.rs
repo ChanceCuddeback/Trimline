@@ -196,7 +196,7 @@ fn it_agrees_with_the_plain_equations() {
 fn quarter_period(modulus_squared: f64) -> f64 {
     let (mut a, mut b) = (1.0, (1.0 - modulus_squared).sqrt());
     for _ in 0..10 {
-        (a, b) = ((a + b) / 2.0, (a * b).sqrt());
+        (a, b) = (f64::midpoint(a, b), (a * b).sqrt());
     }
     PI / (2.0 * a)
 }
@@ -291,14 +291,14 @@ fn a_force_is_along_the_axes_of_the_body() {
 
 #[test]
 fn a_constant_torque_about_a_main_axis_speeds_it_up_evenly() {
-    for axis in 0..3 {
+    for (axis, inertia) in INERTIA.into_iter().enumerate() {
         let torque = Vector3::ith(axis, 0.05);
         let start = turning(Vector3::zeros());
         let end = run(&brick(), start, 2.0, 100, |_| Wrench {
             torque,
             ..Wrench::none()
         });
-        let acceleration = torque / INERTIA[axis];
+        let acceleration = torque / inertia;
         assert!((end.rate - acceleration * 2.0).norm() < 1e-13);
         let turned = end.pose.rotation.minus(&start.pose.rotation);
         assert!((turned - acceleration * 2.0).norm() < 1e-12);

@@ -33,6 +33,13 @@ It adds to [Skeg](https://github.com/ChanceCuddeback/Skeg), which has filters an
 All of them are states for Skeg's filters and controllers (`Manifold`), and have the exponential, the logarithm and the Jacobians that those need. They
 work with `f32`, `f64`, and the numbers with slopes that Skeg's planners use.
 
+Then there are modules:
+
+| Module | What |
+|---|---|
+| `body` | a rigid body: how forces and torques move something with a mass and an inertia, for simulations, planners and filters |
+| `pointing` | control of how a body is turned (`Pointing`), where one of its axes points (`aim`), and smooth large turns (`Slew`) |
+
 ## Why not just angles or matrices?
 
 Three angles have positions in which they stop working, and jump after a full turn. Two rotations cannot be added or averaged by their numbers. The types in here

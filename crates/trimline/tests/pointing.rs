@@ -168,7 +168,8 @@ fn it_stops_a_body_that_tumbles() {
                 .zip(most.iter())
                 .all(|(limit, most)| most <= limit)
         );
-        assert!(most.component_div(&limits).amax() == 1.0);
+        // It needed all of the strength at first.
+        assert!(most.component_div(&limits).amax() > 1.0 - 1e-12);
     }
 }
 

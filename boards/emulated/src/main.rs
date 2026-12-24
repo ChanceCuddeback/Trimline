@@ -12,7 +12,9 @@ use cortex_m_semihosting::{
 };
 use trimline::{
     Manifold, Pose, Rotation,
-    nalgebra::{Vector3, Vector6},
+    body::{Body, Motion, Wrench},
+    nalgebra::{Matrix3, Vector3, Vector6},
+    pointing::{Pointing, Slew, Target, Tracking, aim},
 };
 
 #[panic_handler]
@@ -81,8 +83,52 @@ fn main() -> ! {
     cost("plus", |i| poses[i].plus(&steps[63 - i]));
     cost("minus", |i| poses[i].minus(&poses[63 - i]));
 
+    bodies(&turns, &poses);
+
     debug::exit(EXIT_SUCCESS);
     loop {
         cortex_m::asm::wfi();
     }
+}
+
+/// Rigid bodies, and the control of how they are turned.
+fn bodies(turns: &[Vector3<f32>; 64], poses: &[Pose<f32>; 64]) {
+    let inertia = Matrix3::new(0.03, 0.001, 0.0, 0.001, 0.02, 0.002, 0.0, 0.002, 0.045);
+    let motions: [Motion<f32>; 64] = core::array::from_fn(|i| Motion {
+        pose: poses[i],
+        velocity: turns[63 - i],
+        rate: turns[i],
+    });
+
+    hprintln!("Body");
+    let body = Body::new(1.2, inertia).with_gravity(Vector3::new(0.0, 0.0, -9.81));
+    cost("step", |i| {
+        body.step(&motions[i], 0.01, |_| Wrench {
+            force: turns[i],
+            torque: turns[63 - i],
+        })
+    });
+
+    hprintln!("Pointing");
+    let control = Pointing::new(inertia, 5.0, 1.0).with_limits(Vector3::repeat(1.0));
+    cost("command", |i| {
+        control.command(&Tracking {
+            target: Target {
+                rotation: poses[63 - i].rotation,
+                rate: turns[63 - i],
+                acceleration: turns[i],
+            },
+            rotation: motions[i].pose.rotation,
+            rate: motions[i].rate,
+        })
+    });
+    cost("aim", |i| {
+        aim(&poses[i].rotation, &turns[i], &turns[63 - i])
+    });
+    cost("Slew::new", |i| {
+        Slew::new(&poses[i].rotation, &poses[63 - i].rotation, 1.0, 2.0)
+    });
+    let slew = Slew::new(&poses[0].rotation, &poses[63].rotation, 1.0, 2.0)
+        .expect("both rotations are finite");
+    cost("Slew::at", |i| slew.at(i as f32 * slew.duration() / 63.0));
 }

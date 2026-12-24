@@ -58,10 +58,11 @@ use crate::{
 #[doc(alias = "attitude")]
 #[doc(alias = "orientation")]
 pub struct Rotation<T> {
-    /// The real part of the quaternion, the cosine of half the angle.
-    w: T,
+    // In this order, because that is how it is saved and sent: x, y, z, w.
     /// The axis times the sine of half the angle.
     v: Vector3<T>,
+    /// The real part of the quaternion, the cosine of half the angle.
+    w: T,
 }
 
 impl<T: Scalar> Rotation<T> {

@@ -397,10 +397,10 @@ fn a_motion_is_a_state_for_a_filter() {
         let seen = SMatrix::<f64, 12, 12>::from_fn(|row, column| {
             let mut change = SVector::zeros();
             change[column] = small;
-            let (ahead, behind) = (x.plus(&(a + change)), x.plus(&(a - change)));
+            let (ahead, behind) = (x.plus(&change).plus(&a), x.plus(&-change).plus(&a));
             (ahead.minus(&there)[row] - behind.minus(&there)[row]) / (2.0 * small)
         });
-        assert!((x.plus_jacobian(&a) - seen).norm() < 1e-6, "{seen}");
+        assert!((x.transport(&a) - seen).norm() < 1e-6, "{seen}");
         x = if i % 10 == 0 {
             turning(Vector3::zeros())
         } else {

@@ -108,8 +108,8 @@ impl<T: Real> Manifold<T, 12> for Motion<T> {
         self.pairs().minus(&from.pairs())
     }
 
-    fn plus_jacobian(&self, step: &SVector<T, 12>) -> SMatrix<T, 12, 12> {
-        self.pairs().plus_jacobian(step)
+    fn transport(&self, step: &SVector<T, 12>) -> SMatrix<T, 12, 12> {
+        self.pairs().transport(step)
     }
 }
 

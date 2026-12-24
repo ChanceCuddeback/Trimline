@@ -209,8 +209,8 @@ impl<T: Real> Manifold<T, 3> for Rotation<T> {
         (from.inverse() * *self).log()
     }
 
-    fn plus_jacobian(&self, step: &Vector3<T>) -> Matrix3<T> {
-        Self::right_jacobian(step)
+    fn transport(&self, step: &Vector3<T>) -> Matrix3<T> {
+        Self::exp(step).inverse().matrix()
     }
 }
 

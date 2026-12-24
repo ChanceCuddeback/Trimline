@@ -218,8 +218,8 @@ impl<T: Real> Manifold<T, 6> for Pose<T> {
         .log()
     }
 
-    fn plus_jacobian(&self, step: &Vector6<T>) -> Matrix6<T> {
-        Self::right_jacobian(step)
+    fn transport(&self, step: &Vector6<T>) -> Matrix6<T> {
+        Self::exp(step).inverse().adjoint()
     }
 }
 

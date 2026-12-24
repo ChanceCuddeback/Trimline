@@ -1,7 +1,9 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
 
+pub mod body;
 mod planar;
+pub mod pointing;
 mod pose;
 mod rotation;
 mod scalar;

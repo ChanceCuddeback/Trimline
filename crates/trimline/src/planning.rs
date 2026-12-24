@@ -1,7 +1,7 @@
 //! Finding a way around obstacles. Needs a heap (feature `alloc`).
 //!
 //! ```
-//! use skeg::{Controller, Elapsed};
+//! use trimline::skeg::{Controller, Elapsed};
 //! use trimline::{guidance::Path, nalgebra::Vector2};
 //! use trimline::planning::{AStar, Grid, Query, shorten};
 //!

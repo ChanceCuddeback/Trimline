@@ -3,7 +3,7 @@
 //! ```
 //! use trimline::{Heading, PlanarPose, nalgebra::Vector2};
 //! use trimline::guidance::{Pace, Path, PathFollower};
-//! use skeg::{Controller, Elapsed};
+//! use trimline::skeg::{Controller, Elapsed};
 //! # use trimline::Manifold;
 //!
 //! // A cart that needs 1 m of radius to turn has to get to a place 4 m to its left, and look back there.

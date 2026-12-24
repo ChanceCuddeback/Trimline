@@ -19,4 +19,5 @@ pub use planar::{Heading, PlanarPose};
 pub use pose::Pose;
 pub use rotation::Rotation;
 pub use scalar::Scalar;
+pub use skeg;
 pub use skeg::manifold::{Manifold, Pair};

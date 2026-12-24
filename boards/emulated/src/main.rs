@@ -10,11 +10,11 @@ use cortex_m_semihosting::{
     debug::{self, EXIT_FAILURE, EXIT_SUCCESS},
     hprintln,
 };
-use skeg::{Controller, Elapsed};
 use trimline::{
     Heading, Manifold, PlanarPose, Pose, Rotation,
     guidance::{LineFollower, Pace, Path, PathFollower},
     nalgebra::{Vector2, Vector3, Vector6},
+    skeg::{Controller, Elapsed},
     trajectory::{Limits, Line, Motion, Quintic, Trajectory},
 };
 

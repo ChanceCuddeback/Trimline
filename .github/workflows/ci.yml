@@ -68,6 +68,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
       - run: cargo build --locked --release -p trimline --target ${{ matrix.target }}
       - run: cargo build --locked --release -p trimline --target ${{ matrix.target }} --features serde
+      - run: cargo build --locked --release -p trimline --target ${{ matrix.target }} --features alloc
 
   emulated:
     name: emulated

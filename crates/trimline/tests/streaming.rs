@@ -71,10 +71,12 @@ fn get(all: &[(String, f64)], name: &str) -> f64 {
 }
 
 #[test]
-fn a_rotation_starts_with_its_scalar() {
+fn a_rotation_ends_with_its_scalar() {
     let turned = Rotation::exp(&Vector3::new(0.0, 0.2_f32, 0.0));
     let all = numbers(&turned);
-    assert_eq!(all.len(), 4);
+    // As in `nalgebra` and ROS.
+    let names: Vec<_> = all.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, [".v.0", ".v.1", ".v.2", ".w"]);
     assert!((get(&all, ".w") - 0.1_f64.cos()).abs() < 1e-6);
     assert!((get(&all, ".v.1") - 0.1_f64.sin()).abs() < 1e-6);
 }

@@ -1,6 +1,6 @@
 use core::ops::Mul;
 
-use nalgebra::{Matrix1, Matrix3, Vector1, Vector2, Vector3};
+use nalgebra::{Matrix3, Vector1, Vector2, Vector3};
 use skeg::{manifold::Manifold, optimize::Number, real::Real};
 
 use crate::{Scalar, series::Angle};
@@ -106,10 +106,6 @@ impl<T: Real> Manifold<T, 1> for Heading<T> {
     fn minus(&self, from: &Self) -> Vector1<T> {
         Vector1::new((from.inverse() * *self).log())
     }
-
-    fn plus_jacobian(&self, _: &Vector1<T>) -> Matrix1<T> {
-        Matrix1::identity()
-    }
 }
 
 /// Where something is on flat ground, and where it looks.
@@ -170,6 +166,26 @@ impl<T: Scalar> PlanarPose<T> {
     pub fn act(&self, point: &Vector2<T>) -> Vector2<T> {
         let turned = self.heading.act(point);
         Vector2::new(turned[0] + self.position[0], turned[1] + self.position[1])
+    }
+
+    /// Turns a step along the axes of the body into the same step along those of the world.
+    ///
+    /// `pose * PlanarPose::exp(step)` is `PlanarPose::exp(pose.adjoint() * step) * pose`.
+    #[must_use]
+    pub fn adjoint(&self) -> Matrix3<T> {
+        let ahead = self.heading.act(&Vector2::new(T::one(), T::zero()));
+        let (cos, sin, o) = (ahead[0], ahead[1], T::zero());
+        Matrix3::new(
+            cos,
+            -sin,
+            self.position[1], //
+            sin,
+            cos,
+            -self.position[0], //
+            o,
+            o,
+            T::one(),
+        )
     }
 }
 
@@ -253,7 +269,7 @@ impl<T: Real> Manifold<T, 3> for PlanarPose<T> {
         Self::new(position, back * self.heading).log()
     }
 
-    fn plus_jacobian(&self, step: &Vector3<T>) -> Matrix3<T> {
-        Self::right_jacobian(step)
+    fn transport(&self, step: &Vector3<T>) -> Matrix3<T> {
+        Self::exp(step).inverse().adjoint()
     }
 }

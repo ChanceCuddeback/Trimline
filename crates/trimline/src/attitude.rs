@@ -45,12 +45,13 @@
 //! |---|---|---|
 //! | 0 | 0.1° | 0.2° |
 //! | 10 cm | 0.2° | 0.3° |
-//! | 20 cm | 0.3° to 0.5° | 0.5° to 1.1° |
+//! | 20 cm | 0.3° to 0.6° | 0.5° to 1.3° |
 //! | 35 cm | 0.4° | 0.8° |
 //!
-//! That is if it **lies still for a second first**, because the filter learns the gyroscope's
-//! offset only then. If it moves from the start, errors of 2° to 4° are normal until it lies still
-//! for the first time. [`Attitude::tilt_sigma`] says so.
+//! That is if it **lies still for 5 seconds first**, because the filter learns the gyroscope's
+//! offset only then. After 1.5 seconds, 2° is typical at 20 cm, and 5° is possible. If it moves from the
+//! start, errors of 2° to 4° are normal until it lies still for the first time. [`Attitude::tilt_sigma`]
+//! says so. With an offset that you [know](AttitudeFilter::with_bias), it need not wait.
 //!
 //! # What it needs
 //!
@@ -86,7 +87,7 @@ use num_traits::float::FloatCore;
 use skeg::{
     Controller, Elapsed,
     kalman::{Estimate, Motion, Offset, Prediction, Verdict},
-    nalgebra::{ComplexField, Matrix2, Matrix2x6, Matrix3, Matrix6, Vector2, Vector3, Vector6},
+    nalgebra::{ComplexField, Matrix2, Matrix2x6, Matrix3, Matrix6, Vector2, Vector3},
     real::{Real, all_finite, real, symmetric},
 };
 
@@ -542,29 +543,16 @@ impl<T: Real> AttitudeFilter<T> {
         let shared = FloatCore::min(shared, real(1e6));
         let noise = Matrix2::identity() * (gravity_variance(accel, push) * shared);
 
-        // The state is the error, which is 0 as far as anyone knows. Both sensors share their
-        // timestamp, so if that is off, they still fit together.
-        let error = Estimate::new(Vector6::zeros(), known.covariance);
-        let correction = Prediction::on_time(&error)
+        // Both sensors share their timestamp, so if that is off, they still fit together.
+        let estimate = Estimate::new(Pair(known.orientation, known.bias), known.covariance);
+        let correction = Prediction::on_time(&estimate)
             .only(if still { 6 } else { 3 })
             .correct(residual, jacobian, noise, &mut Offset::default());
         let fused = correction.fused();
-        if fused.verdict.accepted {
-            let error = fused.estimate.mean;
-            let angle: Vector3<T> = error.fixed_rows::<3>(0).into_owned();
-            let turn = Rotation::exp(&angle);
-            known.orientation = known.orientation * turn;
-            known.bias += error.fixed_rows::<3>(3);
-            // The errors are now seen from the corrected orientation. Turning them all the way keeps
-            // the yaw's error around the new vertical. With half of the turn, as some textbooks have
-            // it, part of that error would look like tilt. The next reading would correct it, and the
-            // filter would slowly believe to know the yaw, and the offset around the vertical axis.
-            let mut change = Matrix6::identity();
-            change
-                .fixed_view_mut::<3, 3>(0, 0)
-                .copy_from(&turn.inverse().matrix());
-            known.covariance = symmetric(change * fused.estimate.covariance * change.transpose());
-        }
+        // It is the same as before if the reading made no sense.
+        let Estimate { mean, covariance } = fused.estimate;
+        Pair(known.orientation, known.bias) = mean;
+        known.covariance = covariance;
         fused.verdict
     }
 }

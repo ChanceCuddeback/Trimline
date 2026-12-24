@@ -1,6 +1,5 @@
-//! The calibration against simulated sensors whose errors are known. `calibration.rs` has
-//! more of these, with timestamps.
-
+//! The calibration against simulated sensors whose errors are known. `calibration_in_time.rs` has more
+//! of these.
 mod common;
 
 use common::Rng;

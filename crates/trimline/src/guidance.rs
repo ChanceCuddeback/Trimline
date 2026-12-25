@@ -433,6 +433,7 @@ fn without_circles<T: Real>((lengths, bends): &Word<T>, goal: &PlanarPose<T>) ->
 
 /// How to move along a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Pace<T> {
     /// In m/s.
     pub speed: T,
@@ -457,6 +458,8 @@ impl<T: Real> Pace<T> {
 
 /// What something with wheels has to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "postcard-schema", derive(postcard_schema::Schema))]
 pub struct Drive<T> {
     /// Forward, in m/s.
     pub speed: T,

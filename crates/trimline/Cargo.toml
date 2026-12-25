@@ -12,7 +12,7 @@ categories = ["science::robotics", "embedded", "no-std", "no-std::no-alloc"]
 
 [features]
 # Planning, which needs a heap.
-alloc = []
+alloc = ["serde?/alloc"]
 # Save and restore rotations and poses, or send them.
 serde = ["dep:serde", "heapless/serde", "nalgebra/serde-serialize-no-std", "skeg/serde"]
 # Describes the data types to a viewer.

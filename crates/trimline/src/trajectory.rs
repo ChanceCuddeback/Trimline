@@ -25,6 +25,14 @@ use skeg::real::{Real, all_finite, real};
 
 /// What a body does at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+    ))
+)]
 pub struct Moment<T, const N: usize> {
     /// In m.
     pub position: SVector<T, N>,
@@ -73,6 +81,7 @@ fn within<T: Real>(time: T, duration: T) -> Option<T> {
 
 /// How fast something may move along its way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Limits<T> {
     /// In m/s.
     pub speed: T,

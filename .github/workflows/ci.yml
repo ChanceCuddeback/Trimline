@@ -24,7 +24,7 @@ jobs:
     name: fmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
       - run: cargo fmt --all --check
       - run: cargo fmt --check
@@ -34,7 +34,7 @@ jobs:
     name: clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: cargo clippy --locked --workspace --all-targets --all-features
       - run: cargo clippy --locked -p trimline --all-targets
@@ -46,7 +46,7 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --locked --workspace --all-features
       - run: cargo test --locked -p trimline
@@ -62,7 +62,7 @@ jobs:
       MUJOCO: 3.17.0
       SHA256: b3246fc698ca27e05ce36047fe2b6866fe23c9e95a26b3a84dd48f011b85e3e4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy --component rustfmt && rustup default stable
       - name: Get MuJoCo
         run: |
@@ -92,7 +92,7 @@ jobs:
           - thumbv8m.main-none-eabihf # Cortex-M33, RP2350
           - riscv32imac-unknown-none-elf # ESP32-C6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
       - run: cargo build --locked --release -p trimline --target ${{ matrix.target }}
       - run: cargo build --locked --release -p trimline --target ${{ matrix.target }} --features serde
@@ -106,7 +106,7 @@ jobs:
       run:
         working-directory: boards/emulated
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy --target thumbv7em-none-eabihf && rustup default stable
       - run: cargo clippy --locked --release --target thumbv7em-none-eabihf
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends qemu-system-arm

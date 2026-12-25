@@ -1,0 +1,83 @@
+name: CI
+
+# Once for each commit. Without the branches, a commit in a pull request would run everything twice.
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+# If the names of the jobs change, `.github/rulesets/protect-main-dev.json` has to change too.
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo fmt --check
+        working-directory: boards/emulated
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: cargo clippy --locked --workspace --all-targets --all-features
+      - run: cargo clippy --locked -p trimline --all-targets
+      - run: cargo doc --locked --workspace --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked --workspace --all-features
+      - run: cargo test --locked -p trimline
+
+  # Proves that the library builds without `std`, for real chips.
+  embedded:
+    name: embedded (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - thumbv6m-none-eabi # Cortex-M0, RP2040
+          - thumbv7em-none-eabihf # Cortex-M4F, STM32F4, nRF52
+          - thumbv8m.main-none-eabihf # Cortex-M33, RP2350
+          - riscv32imac-unknown-none-elf # ESP32-C6
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - run: cargo build --locked --release -p trimline --target ${{ matrix.target }}
+      - run: cargo build --locked --release -p trimline --target ${{ matrix.target }} --features serde
+
+  emulated:
+    name: emulated
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: boards/emulated
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy --target thumbv7em-none-eabihf && rustup default stable
+      - run: cargo clippy --locked --release --target thumbv7em-none-eabihf
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends qemu-system-arm
+      - run: timeout 120 cargo run --locked --release --target thumbv7em-none-eabihf

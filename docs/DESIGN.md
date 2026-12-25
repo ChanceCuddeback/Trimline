@@ -45,8 +45,8 @@ On the ground, the curvature of the path and the turning of the aim get added in
 
 ## Planners count in whole numbers, and with a seed (December 2026)
 
-`AStar` measures lengths in whole numbers, with 239 / 169 in place of √2. So nothing gets rounded, the order of the search is the same everywhere, and the result is
-within 0.001 % of the shortest one. `RrtStar` has its own random numbers from a seed, so that a recording gives the same result again. Its neighbors are the closest ones by
+`AStar` measures lengths in whole numbers, with 239 / 169 in place of √2. So the order of the search is the same everywhere, and the result is
+within 0.001 % of the shortest way over middles of cells. Only the first and the last leg get rounded, because they go to the real start and goal: by up to 2 % of a cell for both. `RrtStar` has its own random numbers from a seed, so that a recording gives the same result again. Its neighbors are the closest ones by
 count and not by distance, because then it does not have to know the volume or the number of dimensions of the space.
 ## A body steps in the turn vector of each step (December 2026)
 

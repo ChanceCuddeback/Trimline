@@ -178,7 +178,7 @@ dependencies = [
 [[package]]
 name = "crabsurf"
 version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Surf?rev=0d7d80764adac00031b11fdec94fef90af6c0283#0d7d80764adac00031b11fdec94fef90af6c0283"
+source = "git+https://github.com/ChanceCuddeback/Surf?tag=v0.1.0#a39bbb5486ebc8164b719c335363c3f5415edd8a"
 dependencies = [
  "embassy-executor",
  "embassy-futures",

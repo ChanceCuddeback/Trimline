@@ -138,7 +138,7 @@ impl<T: Real> Default for Noise<T> {
     feature = "serde",
     serde(bound(
         serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+        deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
 pub struct Attitude<T> {
@@ -165,7 +165,7 @@ pub struct Attitude<T> {
     feature = "serde",
     serde(bound(
         serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+        deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
 pub struct Brief<T> {
@@ -291,7 +291,7 @@ fn anywhere<T: Real>() -> T {
     feature = "serde",
     serde(bound(
         serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+        deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
 pub struct AttitudeState<T> {

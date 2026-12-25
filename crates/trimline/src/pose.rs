@@ -38,7 +38,7 @@ use crate::{
     feature = "serde",
     serde(bound(
         serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+        deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
 #[doc(alias = "SE3")]

@@ -21,10 +21,39 @@ use crate::{Scalar, series::Angle};
 /// It is a point on a circle, the cosine and the sine of the angle. So nothing jumps after a full turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        try_from = "Saved<T>",
+        bound(deserialize = "T: Real + serde::Deserialize<'de>")
+    )
+)]
 #[doc(alias = "SO2")]
 pub struct Heading<T> {
     cos: T,
     sin: T,
+}
+
+/// What is saved of a [`Heading`], before anyone has checked it.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "Heading")]
+struct Saved<T> {
+    cos: T,
+    sin: T,
+}
+
+#[cfg(feature = "serde")]
+impl<T: Real> TryFrom<Saved<T>> for Heading<T> {
+    type Error = &'static str;
+
+    fn try_from(Saved { cos, sin }: Saved<T>) -> Result<Self, Self::Error> {
+        if crate::rotation::is_unit(cos * cos + sin * sin) {
+            Ok(Self { cos, sin })
+        } else {
+            Err("not a direction, because its length is not 1")
+        }
+    }
 }
 
 impl<T: Scalar> Heading<T> {
@@ -130,7 +159,7 @@ impl<T: Real> Manifold<T, 1> for Heading<T> {
     feature = "serde",
     serde(bound(
         serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+        deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
 #[doc(alias = "SE2")]

@@ -9,10 +9,12 @@ use postcard_schema::{
 use serde::Serialize;
 use skeg::{Controller, Elapsed};
 use trimline::{
-    Rotation,
+    Heading, PlanarPose, Pose, Rotation,
     attitude::{AttitudeFilter, Noise},
+    body::{Motion, Wrench},
     imu::{Calibrator, Imu, Progress, Side},
-    nalgebra::Vector3,
+    nalgebra::{Vector2, Vector3},
+    pointing::{Target, Tracking},
 };
 
 /// Reads bytes by nothing but their description, and lists each number with its name.
@@ -85,6 +87,90 @@ fn a_rotation_ends_with_its_scalar() {
     assert_eq!(names, [".v.0", ".v.1", ".v.2", ".w"]);
     assert!((get(&all, ".w") - 0.1_f64.cos()).abs() < 1e-6);
     assert!((get(&all, ".v.1") - 0.1_f64.sin()).abs() < 1e-6);
+}
+
+#[test]
+fn poses_are_what_they_say() {
+    let turned = Rotation::exp(&Vector3::new(0.0, 0.2_f32, 0.0));
+    let all = numbers(&Pose::new(Vector3::new(1.0, 2.0, 3.0), turned));
+    assert_eq!(all.len(), 7);
+    assert_eq!(get(&all, ".position.2"), 3.0);
+    assert!((get(&all, ".rotation.v.1") - 0.1_f64.sin()).abs() < 1e-6);
+    let all = numbers(&PlanarPose::new(
+        Vector2::new(1.0, 2.0),
+        Heading::exp(0.1_f32),
+    ));
+    assert_eq!(all.len(), 4);
+    assert_eq!(get(&all, ".position.1"), 2.0);
+    assert!((get(&all, ".heading.sin") - 0.1_f64.sin()).abs() < 1e-6);
+}
+
+#[test]
+fn bodies_and_targets_are_what_they_say() {
+    let turned = Rotation::exp(&Vector3::new(0.0, 0.2_f32, 0.0));
+    let motion = Motion {
+        pose: Pose::new(Vector3::new(1.0, 2.0, 3.0), turned),
+        velocity: Vector3::new(4.0, 5.0, 6.0),
+        rate: Vector3::new(7.0, 8.0, 9.0),
+    };
+    let all = numbers(&motion);
+    assert_eq!(all.len(), 13);
+    assert_eq!(get(&all, ".velocity.0"), 4.0);
+    assert_eq!(get(&all, ".rate.2"), 9.0);
+
+    let all = numbers(&Wrench {
+        force: motion.velocity,
+        torque: motion.rate,
+    });
+    assert_eq!(all.len(), 6);
+    assert_eq!(get(&all, ".force.1"), 5.0);
+    assert_eq!(get(&all, ".torque.1"), 8.0);
+
+    let target = Target {
+        rotation: turned,
+        rate: motion.velocity,
+        acceleration: motion.rate,
+    };
+    let all = numbers(&Tracking {
+        target,
+        rotation: Rotation::identity(),
+        rate: motion.pose.position,
+    });
+    assert_eq!(all.len(), 4 + 3 + 3 + 4 + 3);
+    assert_eq!(get(&all, ".target.acceleration.0"), 7.0);
+    assert_eq!(get(&all, ".rotation.w"), 1.0);
+    assert_eq!(get(&all, ".rate.2"), 3.0);
+}
+
+#[test]
+fn only_a_rotation_is_read_as_one() {
+    let read = |numbers: [f32; 4]| {
+        let bytes = postcard::to_allocvec(&numbers).unwrap();
+        postcard::from_bytes::<Rotation<f32>>(&bytes).ok()
+    };
+    for bad in [
+        [0.0; 4],
+        [0.0, 0.0, 3.0, 3.0],
+        [f32::NAN, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, f32::INFINITY],
+    ] {
+        assert_eq!(read(bad), None, "{bad:?}");
+    }
+    let read = |numbers: [f32; 2]| {
+        let bytes = postcard::to_allocvec(&numbers).unwrap();
+        postcard::from_bytes::<Heading<f32>>(&bytes).ok()
+    };
+    assert_eq!(read([0.0; 2]), None);
+    assert_eq!(read([f32::NAN, 1.0]), None);
+
+    // A good one stays the same to the last bit, also after many products.
+    let step = Rotation::exp(&Vector3::new(0.3, -0.2, 0.9_f32));
+    let mut turned = step;
+    for _ in 0..10_000 {
+        turned = turned * step;
+        let bytes = postcard::to_allocvec(&turned).unwrap();
+        assert_eq!(postcard::from_bytes(&bytes), Ok(turned));
+    }
 }
 
 #[test]

@@ -5,7 +5,7 @@ use num_traits::float::FloatCore;
 use skeg::{
     manifold::Manifold,
     optimize::Number,
-    real::{Real, real},
+    real::{Real, all_finite, real},
 };
 
 use crate::{
@@ -226,7 +226,8 @@ impl<T: Real> Rotation<T> {
             // So that large and small ones do not overflow.
             let size = v.amax();
             let v = v / size;
-            let is_valid = FloatCore::is_finite(size) && size > T::zero();
+            // The largest number of a vector may hide a NaN.
+            let is_valid = all_finite(&v) && FloatCore::is_finite(size) && size > T::zero();
             is_valid.then(|| v.normalize())
         };
         let (from, to) = (normal(from)?, normal(to)?);

@@ -13,7 +13,7 @@ repository = "https://github.com/ChanceCuddeback/Trimline"
 
 [workspace.dependencies]
 nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
-skeg = { git = "https://github.com/ChanceCuddeback/Skeg", rev = "1e93f24b81ca4fb2bb8b71a8aaa17e388c9a8706" }
+skeg = { git = "https://github.com/ChanceCuddeback/Skeg", tag = "v0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

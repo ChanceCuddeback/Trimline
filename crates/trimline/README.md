@@ -33,10 +33,14 @@ It adds to [Skeg](https://github.com/ChanceCuddeback/Skeg), which has filters an
 These four are states for Skeg's filters and controllers (`Manifold`), and have the exponential, the logarithm and the Jacobians that those need. They
 work with `f32`, `f64`, and the numbers with slopes that Skeg's planners use.
 
+Then there are modules:
+
 | Module | What |
 |---|---|
 | `imu` | a reading of a motion sensor, and a calibration that somebody does by hand, without tools |
 | `attitude` | which way is up, from a gyroscope and an accelerometer, and parts for filters with a compass, a sun sensor or a camera |
+| `body` | a rigid body: how forces and torques move something with a mass and an inertia, for simulations, planners and filters |
+| `pointing` | control of how a body is turned (`Pointing`), where one of its axes points (`aim`), and smooth large turns (`Slew`) |
 
 ```rust
 use skeg::{Controller, Elapsed};

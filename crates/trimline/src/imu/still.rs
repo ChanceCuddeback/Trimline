@@ -1,4 +1,4 @@
-use skeg::real::{Real, real};
+use skeg::real::{Real, all_finite, real};
 
 use super::Imu;
 
@@ -33,8 +33,14 @@ impl<T: Real> Rest<T> {
         }
     }
 
-    /// Adds a reading that came `since_last` µs after the last one, or starts over if the device moved.
+    /// Adds a reading that came `since_last` µs after the last one, or starts over if the device moved or a number is missing.
     pub(crate) fn add(&mut self, new: Imu<T>, since_last: u64) {
+        // Nobody knows whether it moved. An average with such a number would hide every movement from then on.
+        if !all_finite(&new.accel) || !all_finite(&new.gyro) {
+            self.micros = 0;
+            self.readings = 1;
+            return;
+        }
         let gyro = new.gyro - self.mean.gyro;
         let accel = new.accel - self.mean.accel;
         // 3 °/s, and a tilt by 2 degrees. Noise stays far below that.

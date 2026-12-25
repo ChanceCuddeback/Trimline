@@ -1,0 +1,36 @@
+# Standalone, because it is for another chip than the rest.
+[workspace]
+
+[package]
+name = "emulated-board"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Counts what the math costs on an emulated Cortex-M4F"
+publish = false
+
+[[bin]]
+name = "emulated-board"
+test = false
+bench = false
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+trimline = { path = "../../crates/trimline" }
+
+[lints.rust]
+missing_docs = "warn"
+# Not "forbid": the macros for the start of the program contain some.
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Small numbers, which fit.
+cast_precision_loss = "allow"
+
+[profile.release]
+debug = 2
+lto = "fat"
+codegen-units = 1

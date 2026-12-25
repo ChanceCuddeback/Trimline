@@ -1,0 +1,30 @@
+<!-- A platform that two motors keep level, on a base that somebody tilts. It is balanced to within 1 mm. -->
+<mujoco model="gimbal">
+  <option timestep="0.001" gravity="0 0 -9.80665" integrator="implicitfast"/>
+  <worldbody>
+    <body name="base" pos="0 0 1">
+      <joint name="base roll" type="hinge" axis="1 0 0"/>
+      <joint name="base pitch" type="hinge" axis="0 1 0"/>
+      <geom type="box" size="0.15 0.15 0.01" pos="0 0 -0.1" mass="1" contype="0" conaffinity="0"/>
+      <body name="ring">
+        <joint name="roll" type="hinge" axis="1 0 0" damping="0.002"/>
+        <geom type="box" size="0.08 0.005 0.005" mass="0.05" contype="0" conaffinity="0"/>
+        <body name="platform">
+          <joint name="pitch" type="hinge" axis="0 1 0" damping="0.002"/>
+          <geom type="box" size="0.06 0.06 0.01" pos="0.001 0.001 0.005" mass="0.3" contype="0" conaffinity="0"/>
+          <site name="sensor" pos="0.02 0 0.02"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="tilt roll" joint="base roll" kp="200" dampratio="1"/>
+    <position name="tilt pitch" joint="base pitch" kp="200" dampratio="1"/>
+    <motor name="roll motor" joint="roll" ctrlrange="-0.3 0.3"/>
+    <motor name="pitch motor" joint="pitch" ctrlrange="-0.3 0.3"/>
+  </actuator>
+  <sensor>
+    <gyro name="gyro" site="sensor"/>
+    <accelerometer name="accel" site="sensor"/>
+  </sensor>
+</mujoco>

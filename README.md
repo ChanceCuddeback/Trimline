@@ -10,7 +10,18 @@ It belongs to a family of libraries:
   guidance and planning.
 - **[Surf](https://github.com/ChanceCuddeback/Surf)** runs both on real hardware, and moves the data.
 
-> **Status:** just begun. There is nothing to use yet.
+> **Status:** just begun. The API will change, and it has not run on real hardware yet.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| [`crates/trimline`](crates/trimline) | the library, for chips and computers |
+| [`boards/emulated`](boards/emulated) | what it costs on a chip |
+| [`sim`](sim) | `trimline-sim`: simulated bodies and sensors with the physics engine MuJoCo, for computers |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | what was decided, and why |
+
+New work goes to the `dev` branch through pull requests, see [`AGENTS.md`](AGENTS.md).
 
 ## License
 

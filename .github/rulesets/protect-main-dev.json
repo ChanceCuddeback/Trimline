@@ -1,0 +1,27 @@
+{
+  "name": "protect main and dev",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/main", "refs/heads/dev"], "exclude": [] } },
+  "bypass_actors": [],
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    { "type": "pull_request", "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false } },
+    { "type": "required_status_checks", "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [
+          { "context": "fmt", "integration_id": 15368 },
+          { "context": "clippy", "integration_id": 15368 },
+          { "context": "test", "integration_id": 15368 },
+          { "context": "embedded (thumbv6m-none-eabi)", "integration_id": 15368 },
+          { "context": "embedded (thumbv7em-none-eabihf)", "integration_id": 15368 },
+          { "context": "embedded (thumbv8m.main-none-eabihf)", "integration_id": 15368 },
+          { "context": "embedded (riscv32imac-unknown-none-elf)", "integration_id": 15368 } ] } }
+  ]
+}

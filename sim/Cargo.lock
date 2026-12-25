@@ -178,7 +178,7 @@ dependencies = [
 [[package]]
 name = "crabsurf"
 version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Surf?rev=1fb4d9fdb6bf36bf1cab83cb0183bdf9a2de9b7c#1fb4d9fdb6bf36bf1cab83cb0183bdf9a2de9b7c"
+source = "git+https://github.com/ChanceCuddeback/Surf?rev=0d7d80764adac00031b11fdec94fef90af6c0283#0d7d80764adac00031b11fdec94fef90af6c0283"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -1094,7 +1094,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "skeg"
 version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Skeg?rev=1e93f24b81ca4fb2bb8b71a8aaa17e388c9a8706#1e93f24b81ca4fb2bb8b71a8aaa17e388c9a8706"
+source = "git+https://github.com/ChanceCuddeback/Skeg?tag=v0.1.0#23b531996ac827ee53cc168a6e8e9ccd702fe462"
 dependencies = [
  "heapless",
  "nalgebra",

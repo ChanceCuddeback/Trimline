@@ -12,7 +12,10 @@ use cortex_m_semihosting::{
 };
 use trimline::{
     Manifold, Pose, Rotation,
+    attitude::{AttitudeFilter, Noise},
+    imu::Imu,
     nalgebra::{Vector3, Vector6},
+    skeg::{Controller, Elapsed},
 };
 
 #[panic_handler]
@@ -80,6 +83,16 @@ fn main() -> ! {
     cost("act", |i| poses[i].act(&turns[63 - i]));
     cost("plus", |i| poses[i].plus(&steps[63 - i]));
     cost("minus", |i| poses[i].minus(&poses[63 - i]));
+
+    hprintln!("AttitudeFilter");
+    let mut filter = AttitudeFilter::new(Noise::default());
+    cost("step", |i| {
+        let gyro = [turns[i].x, turns[i].y, turns[i].z];
+        filter.step(
+            &Imu::from_dps_and_g(gyro, [0.1, 0.0, 1.0]),
+            Elapsed::seconds(0.005),
+        )
+    });
 
     debug::exit(EXIT_SUCCESS);
     loop {

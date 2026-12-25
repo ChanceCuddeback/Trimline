@@ -45,14 +45,19 @@ use crate::{
 ///
 /// It is a unit quaternion, and each product corrects its length. So rounding does not add up to something that is no
 /// rotation. In `f32`, results are off by about 2e-7 rad.
+///
+/// With the feature `serde`, reading one fails if it is none, such as four zeros.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(bound(
-        serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
-    ))
+    serde(
+        try_from = "Saved<T>",
+        bound(
+            serialize = "T: nalgebra::Scalar + serde::Serialize",
+            deserialize = "T: Real + serde::Deserialize<'de>"
+        )
+    )
 )]
 #[doc(alias = "SO3")]
 #[doc(alias = "attitude")]
@@ -63,6 +68,38 @@ pub struct Rotation<T> {
     v: Vector3<T>,
     /// The real part of the quaternion, the cosine of half the angle.
     w: T,
+}
+
+/// What is saved of a [`Rotation`], before anyone has checked it.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(
+    rename = "Rotation",
+    bound(deserialize = "T: Real + serde::Deserialize<'de>")
+)]
+struct Saved<T> {
+    v: Vector3<T>,
+    w: T,
+}
+
+#[cfg(feature = "serde")]
+impl<T: Real> TryFrom<Saved<T>> for Rotation<T> {
+    type Error = &'static str;
+
+    fn try_from(Saved { v, w }: Saved<T>) -> Result<Self, Self::Error> {
+        // Not corrected, so that what is read is exactly what was saved.
+        if is_unit(w * w + v.norm_squared()) {
+            Ok(Self { v, w })
+        } else {
+            Err("not a rotation, because its length is not 1")
+        }
+    }
+}
+
+/// Whether this squared length is 1, apart from rounding. Not for a NaN.
+#[cfg(feature = "serde")]
+pub(crate) fn is_unit<T: Real>(squared: T) -> bool {
+    FloatCore::abs(squared - T::one()) < real(1e-3)
 }
 
 impl<T: Scalar> Rotation<T> {

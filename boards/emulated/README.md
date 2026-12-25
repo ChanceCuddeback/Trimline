@@ -23,5 +23,7 @@ Counted in December 2026 with Rust 1.101, in `f32`, optimized for speed. Average
 | `minus` | 192 | 408 |
 | `between` two directions | 295 | |
 
+`AttitudeFilter::step` takes about 6500. At 200 readings per second and 64 MHz, that is 2 to 4 % of the chip's time.
+
 The emulator counts instructions, not clock cycles. A Cortex-M4F needs one cycle for most of them and up to 14 for some, and slow flash adds to that. Expect one to two
 times as many cycles. A chip without a floating point unit needs many times more.

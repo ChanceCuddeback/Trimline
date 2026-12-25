@@ -322,7 +322,7 @@ fn a_path_goes_straight_on_before_its_start_and_after_its_end() {
     assert!(bend.push(FRAC_PI_2, 1.0));
     let ahead = Vector3::new(2.0, 0.0, 0.0);
     for at in [pose(-2.0, 0.0, 0.0), bend.end().plus(&ahead)] {
-        let mut follower = PathFollower::new(bend, PACE, 3.0);
+        let mut follower = PathFollower::new(bend, PACE, 3.0).joining(&at.position);
         let drive = follower.step(&at, Elapsed::seconds(0.0)).unwrap();
         assert!(drive.curvature.abs() < 1e-12, "{drive:?}");
     }
@@ -342,7 +342,7 @@ fn it_follows_a_path_that_crosses_itself_to_its_end() {
         let end = drive(&mut follower, eight.pose_at(0.0), 40.0, delay, |at, _| {
             worst = worst.max(eight.closest(&at.position).distance);
         });
-        let now = follower.state().unwrap();
+        let now = follower.state();
         assert!(now > along);
         along = now;
         assert!((along - eight.length()).abs() < 1e-12);
@@ -352,6 +352,71 @@ fn it_follows_a_path_that_crosses_itself_to_its_end() {
         let last = follower.step(&end, Elapsed::seconds(0.0)).unwrap();
         assert!(last.speed.abs() < 1e-300);
     }
+}
+
+/// On a closed path, the end is as close as the start. Noise must not decide which one it is.
+#[test]
+fn it_goes_all_the_way_around_a_closed_path() {
+    let mut circle = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
+    assert!(circle.push(TAU * 2.0, 0.5));
+    for (x, y) in [(0.0, 0.0), (-0.01, 0.0), (-0.3, 0.1), (0.01, -0.01)] {
+        let mut follower = PathFollower::new(circle, PACE, 3.0);
+        let mut way = 0.0;
+        let end = drive(&mut follower, pose(x, y, 0.0), 20.0, 0.0, |_, drive| {
+            way += drive.speed * 0.02;
+        });
+        assert!(way > 12.0, "only {way} m from {x} {y}");
+        assert!(end.position.norm() < 0.02, "{end:?}");
+    }
+}
+
+/// Rounding must not leave a bit of the way at the end, because then it would creep on for ever.
+#[test]
+fn it_stands_still_at_the_end_in_single_precision() {
+    let mut rng = Rng(37);
+    let pace = Pace {
+        speed: 1.0,
+        lookahead: 0.5,
+        braking: 1.0,
+    };
+    for _ in 0..20_000 {
+        let mut path = Path::<f32, 4>::new(PlanarPose::identity());
+        for _ in 0..4 {
+            let length = 20.0 * rng.uniform() + 0.01;
+            assert!(path.push(length as f32, (rng.normal() / length) as f32));
+        }
+        let beyond = path.end().plus(&Vector3::new(0.05, 0.0, 0.0));
+        let mut follower = PathFollower::new(path, pace, 3.0);
+        follower.restore(path.length());
+        let drive = follower.step(&beyond, Elapsed::seconds(0.01)).unwrap();
+        assert!(drive.speed.abs() < 1e-30, "{drive:?}");
+    }
+}
+
+/// A road that comes back next to itself: 10 m there, and 10 m back at a distance of 2 m.
+#[test]
+fn it_joins_a_path_in_the_middle_only_if_told() {
+    let mut road = Path::<f64, 3>::new(pose(0.0, 0.0, 0.0));
+    assert!(road.push(10.0, 0.0) && road.push(PI, 1.0) && road.push(10.0, 0.0));
+    let now = Elapsed::seconds(0.0);
+    // On the way back, 4 m before the end.
+    let at = pose(4.0, 1.9, PI);
+    let new = PathFollower::new(road, PACE, 3.0);
+
+    let mut joined = new.joining(&at.position);
+    assert!((joined.state() - (16.0 + PI)).abs() < 1e-12);
+    assert!(joined.step(&at, now).unwrap().curvature.abs() < 0.5);
+    // What it remembered before a restart does the same.
+    let mut restored = new;
+    restored.restore(joined.state());
+    assert_eq!(restored, joined);
+
+    // Without that, it begins at the start, and finds the closest place on the first part.
+    let mut begun = new;
+    for _ in 0..20 {
+        begun.step(&at, now).unwrap();
+    }
+    assert!((begun.state() - 4.0).abs() < 1e-12, "{}", begun.state());
 }
 
 #[test]

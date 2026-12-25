@@ -25,20 +25,21 @@ It belongs to a family of libraries:
 
 ```toml
 [dependencies]
-trimline = { git = "https://github.com/ChanceCuddeback/Trimline", tag = "v0.1.0" }
+# There is no version yet, so this is the latest one.
+trimline = { git = "https://github.com/ChanceCuddeback/Trimline" }
 # Filters and controllers for any system. It is also in Trimline, as `trimline::skeg`.
 skeg = { git = "https://github.com/ChanceCuddeback/Skeg", tag = "v0.1.0" }
 # To run it on hardware. You import it as `surf`.
 crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", tag = "v0.1.0" }
 ```
 
-Take these tags together. With others, Rust sees two different versions of Skeg, and the libraries do not recognize each other's types.
+Take exactly these tags of Skeg and Surf. With others, Rust sees two different versions of Skeg, and the libraries do not recognize each other's types.
 
 The simulator goes into a package of its own, because of its [clock](sim/README.md#what-to-look-out-for):
 
 ```toml
 [dependencies]
-trimline-sim = { git = "https://github.com/ChanceCuddeback/Trimline", tag = "v0.1.0", features = ["surf"] }
+trimline-sim = { git = "https://github.com/ChanceCuddeback/Trimline", features = ["surf"] }
 ```
 
 New work goes to the `dev` branch through pull requests, see [`AGENTS.md`](AGENTS.md).

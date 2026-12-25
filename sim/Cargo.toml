@@ -19,7 +19,7 @@ download = ["mujoco-rs/download-static-mujoco"]
 surf = ["dep:crabsurf", "dep:embassy-time"]
 
 [dependencies]
-crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "941ab9f1d140cc22de94d3aa5ec81cbfa905d920", features = ["sim"], optional = true }
+crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "1fb4d9fdb6bf36bf1cab83cb0183bdf9a2de9b7c", features = ["sim"], optional = true }
 embassy-time = { version = "0.5", optional = true }
 mujoco-rs = "=7.2.1"
 thiserror = "2"

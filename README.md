@@ -18,6 +18,7 @@ It belongs to a family of libraries:
 |---|---|
 | [`crates/trimline`](crates/trimline) | the library, for chips and computers |
 | [`boards/emulated`](boards/emulated) | what it costs on a chip |
+| [`sim`](sim) | `trimline-sim`: simulated bodies and sensors with the physics engine MuJoCo, for computers |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | what was decided, and why |
 
 New work goes to the `dev` branch through pull requests, see [`AGENTS.md`](AGENTS.md).

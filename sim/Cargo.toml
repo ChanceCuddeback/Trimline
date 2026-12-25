@@ -1,0 +1,64 @@
+# On its own, because it needs MuJoCo and a simulated clock, which nothing else may link to.
+[workspace]
+
+[package]
+name = "trimline-sim"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ChanceCuddeback/Trimline"
+description = "Simulated bodies and sensors for Trimline, with the physics engine MuJoCo. For computers."
+readme = "README.md"
+publish = false
+
+[features]
+# Downloads MuJoCo while building and links it in. See the README for where it comes from.
+download = ["mujoco-rs/download-static-mujoco"]
+# Lets riders of Surf run in the simulation, with its simulated clock.
+surf = ["dep:crabsurf", "dep:embassy-time"]
+
+[dependencies]
+crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "1fb4d9fdb6bf36bf1cab83cb0183bdf9a2de9b7c", features = ["sim"], optional = true }
+embassy-time = { version = "0.5", optional = true }
+mujoco-rs = "=7.2.1"
+thiserror = "2"
+trimline = { path = "../crates/trimline" }
+
+[dev-dependencies]
+critical-section = { version = "1", features = ["std"] }
+embassy-executor = "0.10"
+embassy-futures = "0.1"
+
+[[example]]
+name = "gimbal"
+required-features = ["surf"]
+
+[[test]]
+name = "gimbal"
+required-features = ["surf"]
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unsafe_code = "forbid"
+# Newer versions of Clippy know more lints than older ones.
+unknown_lints = { level = "allow", priority = -2 }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+many_single_char_names = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+# Drivers of real hardware wait, simulated ones often do not.
+unused_async_trait_impl = "allow"
+# Small whole numbers.
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -235,3 +235,53 @@ fn a_real_sensor_reads_in_steps() {
     let read = RealImu::new(errors, 1).read(&exact, 0.1);
     assert_eq!(read.gyro, Vector3::new(0.0, 0.5, -1.5));
 }
+
+/// A spring that is too stiff for the time step.
+const STIFF: &str = r#"
+<mujoco>
+  <option timestep="0.01"/>
+  <worldbody>
+    <body pos="0 0 1">
+      <joint name="spring" type="slide" axis="0 0 1" stiffness="100000"/>
+      <geom type="sphere" size="0.05" mass="1"/>
+    </body>
+  </worldbody>
+</mujoco>"#;
+
+#[test]
+fn it_says_when_it_breaks_down() {
+    let mut world = Simulation::from_xml(STIFF).unwrap();
+    // Each time that it does, and not only the first time.
+    for _ in 0..2 {
+        let steps = (0..100).take_while(|_| world.try_step().is_ok()).count();
+        assert!((1..20).contains(&steps), "{steps}");
+    }
+
+    let nan = Vector3::x() * f64::NAN;
+    let zero = Vector3::zeros();
+    let mut world = self::world();
+    let brick = world.body("brick").unwrap();
+    let there = Pose::new(nan, Rotation::identity());
+    world.place(brick, &there, &zero, &zero).unwrap();
+    // Also in the very first step.
+    assert!(matches!(
+        world.try_step(),
+        Err(Error::BrokeDown { time: 0.0 })
+    ));
+    assert!(world.try_step().is_ok());
+    world.push(brick, &nan, &zero);
+    assert!(world.try_step().is_err());
+
+    let mut world = self::world();
+    let motor = world.motor("motor").unwrap();
+    world.command(motor, f64::NAN);
+    assert!(world.try_step().is_err());
+    world.command(motor, 0.0);
+    assert!(world.try_step().is_ok());
+}
+
+#[test]
+#[should_panic(expected = "the simulation broke down")]
+fn waiting_for_a_time_that_never_comes_ends() {
+    Simulation::from_xml(STIFF).unwrap().run_until(1.0);
+}

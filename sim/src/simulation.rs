@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use mujoco_rs::prelude::{MjData, MjModel, MjtJoint, MjtObjBase, MjtSensor};
+use mujoco_rs::prelude::{MjData, MjModel, MjtJoint, MjtObjBase, MjtSensor, MjtWarning};
 use trimline::{
     Pose, Rotation,
     imu::Imu,
@@ -29,6 +29,15 @@ pub enum Error {
         name: String,
         /// What it should be.
         wanted: &'static str,
+    },
+    /// Numbers grew without limit, or somebody put in something that is no number.
+    #[error(
+        "the simulation broke down {time} s after its start. Is a gain, a spring or the time step too large, \
+         or was something put in that is not a number?"
+    )]
+    BrokeDown {
+        /// When that happened, in seconds since the start.
+        time: f64,
     },
     /// The body hangs on a joint or is fixed, so it cannot be put anywhere.
     #[error("the body cannot be moved freely")]
@@ -118,12 +127,49 @@ impl Simulation {
     }
 
     /// Lets one step of time pass.
+    ///
+    /// # Panics
+    ///
+    /// If the simulation breaks down. See [`try_step`](Self::try_step).
     pub fn step(&mut self) {
+        if let Err(error) = self.try_step() {
+            panic!("{error}");
+        }
+    }
+
+    /// Lets one step of time pass, for programs that go on if that fails, such as a search for good gains.
+    ///
+    /// # Errors
+    ///
+    /// If numbers grow without limit, for instance because a spring is too stiff for the [time step](Self::time_step), or if
+    /// something is not a number. The world is back at its start then, or without the command that was no number.
+    pub fn try_step(&mut self) -> Result<(), Error> {
+        let time = self.time();
         self.data.step();
         self.stale = true;
+        // MuJoCo itself would only write a warning to a file, and start over.
+        let mut broken = false;
+        for kind in [
+            MjtWarning::mjWARN_BADQPOS,
+            MjtWarning::mjWARN_BADQVEL,
+            MjtWarning::mjWARN_BADQACC,
+            MjtWarning::mjWARN_BADCTRL,
+        ] {
+            let warning = &mut self.data.warning_mut()[kind as usize];
+            broken |= warning.number > 0;
+            warning.number = 0;
+        }
+        if broken {
+            return Err(Error::BrokeDown { time });
+        }
+        Ok(())
     }
 
     /// Lets time pass until `time`, in seconds since the start, to the nearest step.
+    ///
+    /// # Panics
+    ///
+    /// If the simulation breaks down. See [`try_step`](Self::try_step).
     pub fn run_until(&mut self, time: f64) {
         while self.time() + 0.5 * self.time_step() < time {
             self.step();
@@ -337,7 +383,7 @@ fn pose(position: [f64; 3], [w, x, y, z]: [f64; 4]) -> Pose<f64> {
 impl surf::sim::World for Simulation {
     /// # Panics
     ///
-    /// If `time` is not a whole number of [steps](Simulation::time_step).
+    /// If `time` is not a whole number of [steps](Simulation::time_step), or if the simulation breaks down.
     fn step(&mut self, time: embassy_time::Duration) {
         let seconds = time.as_micros() as f64 * 1e-6;
         let steps = seconds / self.time_step();

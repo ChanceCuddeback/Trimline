@@ -76,6 +76,7 @@ You need version 3.17.0 of it. There are two ways:
 ## What to look out for
 
 - **Never use the feature `surf` in a program for a real robot.** Its clock only moves when the simulation says so.
+- **It can break down,** if a spring or a gain is too strong for the time step. MuJoCo by itself would start over then. Here, `step` panics, and `try_step` gives an error.
 - **Computing takes no time here,** although it does on a chip. State it in the driver of your motors, as the example does.
 - **A simulation is not a robot.** Motors have delays and play, structures bend, and contacts are only roughly right. If it works here, it can still fail out there. If it fails here, it will
   hardly work out there.

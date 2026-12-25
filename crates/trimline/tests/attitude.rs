@@ -265,6 +265,33 @@ fn nonsense_changes_nothing() {
 }
 
 #[test]
+fn a_missing_acceleration_does_not_hide_that_it_moves() {
+    let mut filter = AttitudeFilter::new(Noise::default());
+    let still = Imu {
+        gyro: Vector3::zeros(),
+        accel: Vector3::z() * GRAVITY,
+    };
+    let time = Elapsed::seconds(0.005);
+    let mut step = |reading: &Imu<f64>| {
+        filter.step(reading, time).unwrap();
+        filter.state().unwrap().rest
+    };
+    for _ in 0..1000 {
+        step(&still);
+    }
+    assert!(step(&still).micros > 4_000_000);
+    let accel = Vector3::new(f64::NAN, 0.0, GRAVITY);
+    let rest = step(&Imu { accel, ..still });
+    assert!(rest.micros == 0 && rest.mean.accel == still.accel);
+    // Somebody shakes it.
+    for i in 0..1000 {
+        let push = Vector3::x() * if i % 2 == 0 { 1.0 } else { -1.0 };
+        let accel = still.accel + push;
+        assert!(step(&Imu { accel, ..still }).micros < 10_000);
+    }
+}
+
+#[test]
 fn it_goes_on_from_a_saved_state_and_can_forget() {
     let mut world = World::new(11, 0.02);
     let mut one = AttitudeFilter::new(Noise::default());

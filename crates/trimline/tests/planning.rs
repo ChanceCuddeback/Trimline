@@ -103,6 +103,68 @@ fn a_star_is_as_short_as_brute_force_and_finds_nothing_where_nothing_is() {
     check_a_star::<f32>(1e-4);
 }
 
+/// The shortest way over middles of cells between any two points, not only between middles.
+fn shortest_between(grid: &Grid<f64>, from: Vector2<f64>, to: Vector2<f64>) -> f64 {
+    let (start, goal) = (grid.cell(&from).unwrap(), grid.cell(&to).unwrap());
+    // All four around the corner, or both of a straight step.
+    let is_step = |a: [usize; 2], b: [usize; 2]| {
+        let is_next = a[0].abs_diff(b[0]) <= 1 && a[1].abs_diff(b[1]) <= 1;
+        is_next
+            && [a, b, [a[0], b[1]], [b[0], a[1]]]
+                .iter()
+                .all(|cell| grid.is_free(*cell))
+    };
+    if is_step(start, goal) {
+        return (to - from).norm();
+    }
+    let [columns, rows] = grid.shape();
+    let mut best = f64::INFINITY;
+    for first in (0..rows).flat_map(|row| (0..columns).map(move |column| [column, row])) {
+        if !is_step(start, first) {
+            continue;
+        }
+        let lengths = brute_force(grid, first);
+        for last in (0..rows).flat_map(|row| (0..columns).map(move |column| [column, row])) {
+            if is_step(last, goal) {
+                let legs = (grid.center(first) - from).norm() + (to - grid.center(last)).norm();
+                best = best.min(legs + lengths[last[1]][last[0]] * 0.25);
+            }
+        }
+    }
+    best
+}
+
+#[test]
+fn a_star_counts_the_first_and_the_last_leg_as_they_are() {
+    let mut rng = Rng(46);
+    let mut found = 0;
+    for i in 0..1500 {
+        let grid = some_grid::<f64>(&mut rng, 9, 7, 0.1 + 0.0002 * f64::from(i));
+        let mut any = || grid.sample(|| rng.uniform());
+        let (from, to) = (any(), any());
+        let Some(route) = AStar::new(grid.clone()).step(&Query { from, to }, NOW) else {
+            continue;
+        };
+        found += 1;
+        let right = shortest_between(&grid, from, to);
+        // Up to 2 % of a cell, because it rounds these two.
+        let off = route.length - right;
+        assert!(
+            off > -1e-9 && off < 0.25 * 0.02 + right * 1e-5,
+            "{off} {right}"
+        );
+    }
+    assert!(found > 700, "{found}");
+
+    // Close to the upper edge of its cell, the way over the block is shorter than the one below it.
+    let block = Grid::from_fn(7, 5, 0.5, Vector2::zeros(), |x, y| {
+        x == 3 && (1..=3).contains(&y)
+    });
+    let (from, to) = (Vector2::new(0.25, 1.49), Vector2::new(3.25, 1.49));
+    let route = AStar::new(block).step(&Query { from, to }, NOW).unwrap();
+    assert!((route.length - 3.541).abs() < 1e-3, "{}", route.length);
+}
+
 #[test]
 fn a_star_starts_and_ends_exactly_where_it_should() {
     let mut rng = Rng(42);
@@ -160,6 +222,33 @@ fn a_star_stops_early_with_what_it_has() {
     planner.wrap_up();
     let route = planner.finish().unwrap();
     assert_eq!((route.points, route.length), (vec![query.from], 0.0));
+}
+
+/// A refused question must not get the answer to an older one.
+fn forgets<X: Clone, P>(mut planner: P, good: &Query<X>, bad: &[Query<X>])
+where
+    P: Anytime<Scalar = f64, Input = Query<X>, Output = Route<X, f64>>,
+{
+    let never = Elapsed::seconds(-1.0);
+    let bad = bad.iter().map(|query| (query, NOW));
+    for (query, time) in bad.chain([(good, never)]) {
+        assert!(planner.begin(good, NOW));
+        assert!(planner.advance().is_pending());
+        assert!(!planner.begin(query, time));
+        assert!(planner.finish().is_none());
+    }
+}
+
+#[test]
+fn a_refused_question_ends_the_last_search() {
+    let wall = Grid::from_fn(60, 60, 1.0, Vector2::zeros(), |x, y| x == 30 && y < 59);
+    let to = |x, y| Query {
+        from: Vector2::new(1.5, 1.5),
+        to: Vector2::new(x, y),
+    };
+    let bad = [to(30.5, 2.5), to(100.0, 1.0), to(f64::NAN, 1.0)];
+    forgets(AStar::new(wall.clone()), &to(50.5, 1.5), &bad);
+    forgets(RrtStar::new(wall, 5.0, 50, 1), &to(50.5, 1.5), &bad);
 }
 
 /// The distance between two cells, in cells.

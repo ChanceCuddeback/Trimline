@@ -502,10 +502,11 @@ impl<T: Real> CalibratorState<T> {
             // The cosine of 25 degrees.
             other.accel.normalize().dot(&up) > real(0.906)
         });
-        if known || pose.gyro.amax() > real(WORST_GYRO) {
+        let side = Side::of(&up).filter(|side| !self.sides[*side as usize]);
+        // A side that is still missing always counts. Otherwise, a crooked position before it could block it for good.
+        if (known && side.is_none()) || pose.gyro.amax() > real(WORST_GYRO) {
             return false;
         }
-        let side = Side::of(&up).filter(|side| !self.sides[*side as usize]);
         let missing = self.sides.iter().filter(|seen| !**seen).count();
         // Keep room for the sides that are still missing.
         if side.is_none() && self.poses.len() + missing >= MOST_POSES {

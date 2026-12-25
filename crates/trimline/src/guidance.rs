@@ -433,6 +433,7 @@ fn without_circles<T: Real>((lengths, bends): &Word<T>, goal: &PlanarPose<T>) ->
 
 /// How to move along a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Pace<T> {
     /// In m/s.
     pub speed: T,
@@ -457,6 +458,8 @@ impl<T: Real> Pace<T> {
 
 /// What something with wheels has to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "postcard-schema", derive(postcard_schema::Schema))]
 pub struct Drive<T> {
     /// Forward, in m/s.
     pub speed: T,
@@ -490,18 +493,29 @@ impl<T: Real> Drive<T> {
 ///
 /// - It brakes only for the end, and not for bends. There, the body feels `speed² * curvature` to the side.
 /// - It does not drive backward. If it misses the end by some distance to the side, it stops next to it.
-/// - The [state](Controller::State) is how far it is along the path. After the first step, it only looks for the closest point within a
-///   lookahead distance of that, so that it goes the right way where a path crosses itself.
+///
+/// # Where it begins
+///
+/// It begins at the start of the path. The [state](Controller::State) is how far it is along the path, in m. Each step only looks for the closest point within a
+/// lookahead distance of that, so that it goes the right way where a path crosses itself, and all the way around if it ends where it starts.
+///
+/// If the body is already somewhere in the middle, such as after a restart, there are two ways to go on:
+///
+/// - [Restore](Controller::restore) the last state, if you have it. This always works.
+/// - Otherwise [join](Self::joining) the path at the closest point. Not if the path ends where it starts: there, noise decides whether it is at the start, or has
+///   arrived already.
+///
+/// Without that, it goes on from the start to the first place that is closer than those around it. On a path without tight bends, that is often the right one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PathFollower<T, const K: usize> {
     path: Path<T, K>,
     pace: Pace<T>,
     max_curvature: T,
-    along: Option<T>,
+    along: T,
 }
 
 impl<T: Real, const K: usize> PathFollower<T, K> {
-    /// Follows this path, with a curvature of up to `max_curvature` in 1/m. For another path, make a new one.
+    /// Follows this path from its start, with a curvature of up to `max_curvature` in 1/m. For another path, make a new one.
     ///
     /// # Panics
     ///
@@ -517,8 +531,15 @@ impl<T: Real, const K: usize> PathFollower<T, K> {
             path,
             pace,
             max_curvature,
-            along: None,
+            along: T::zero(),
         }
+    }
+
+    /// Begins at the point of the path that is closest to this place, and leaves out what is before it. See [where it begins](Self#where-it-begins).
+    #[must_use]
+    pub fn joining(mut self, place: &Vector2<T>) -> Self {
+        self.along = self.path.closest(place).along;
+        self
     }
 
     /// The path that it follows.
@@ -533,7 +554,8 @@ impl<T: Real, const K: usize> Controller for PathFollower<T, K> {
     type Input = PlanarPose<T>;
     /// The speed is 0 at the end, and after it.
     type Output = Drive<T>;
-    type State = Option<T>;
+    /// How far it is along the path, in m.
+    type State = T;
 
     fn step(&mut self, input: &PlanarPose<T>, time: Elapsed<T>) -> Option<Drive<T>> {
         let Pace {
@@ -544,13 +566,8 @@ impl<T: Real, const K: usize> Controller for PathFollower<T, K> {
         if !(time.is_valid() && all_finite(&input.position)) {
             return None;
         }
-        let nearest = match self.along {
-            None => self.path.closest(&input.position),
-            Some(along) => {
-                let (from, to) = (along - lookahead, along + lookahead);
-                self.path.closest_between(&input.position, from, to)
-            }
-        };
+        let (from, to) = (self.along - lookahead, self.along + lookahead);
+        let nearest = self.path.closest_between(&input.position, from, to);
         let seen = seen_from(&nearest.pose, &input.position);
         let left = self.path.length - nearest.along;
         // Before the start and after the end, the path goes straight on.
@@ -574,7 +591,7 @@ impl<T: Real, const K: usize> Controller for PathFollower<T, K> {
         if !FloatCore::is_finite(curvature) {
             return None;
         }
-        self.along = Some(nearest.along);
+        self.along = nearest.along;
         let limit = self.max_curvature;
         Some(Drive {
             speed: RealField::min(speed, (real::<T>(2.0) * braking * left).sqrt()),
@@ -582,11 +599,11 @@ impl<T: Real, const K: usize> Controller for PathFollower<T, K> {
         })
     }
 
-    fn state(&self) -> Option<T> {
+    fn state(&self) -> T {
         self.along
     }
 
-    fn restore(&mut self, state: Option<T>) {
+    fn restore(&mut self, state: T) {
         self.along = state;
     }
 }

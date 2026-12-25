@@ -61,7 +61,7 @@ use crate::{Pose, Rotation, Scalar, series::cross};
     feature = "serde",
     serde(bound(
         serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+        deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
 pub struct Motion<T> {
@@ -122,7 +122,7 @@ impl<T: Real> Manifold<T, 12> for Motion<T> {
     feature = "serde",
     serde(bound(
         serialize = "T: nalgebra::Scalar + serde::Serialize",
-        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+        deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
 pub struct Wrench<T> {

@@ -97,6 +97,7 @@ jobs:
       - run: cargo build --locked --release -p trimline --target ${{ matrix.target }}
       - run: cargo build --locked --release -p trimline --target ${{ matrix.target }} --features serde
       - run: cargo build --locked --release -p trimline --target ${{ matrix.target }} --features alloc
+      - run: cargo build --locked --release -p trimline --target ${{ matrix.target }} --all-features
 
   emulated:
     name: emulated

@@ -62,6 +62,12 @@ impl<T: Real> Grid<T> {
         [self.columns, self.rows]
     }
 
+    /// How long the side of a cell is, in m.
+    #[must_use]
+    pub const fn size(&self) -> T {
+        self.size
+    }
+
     /// Column and row of the cell that a point is in. `None` if it is outside.
     #[must_use]
     pub fn cell(&self, point: &Vector2<T>) -> Option<[usize; 2]> {

@@ -2,7 +2,11 @@ use alloc::{collections::BinaryHeap, vec::Vec};
 use core::{cmp::Reverse, task::Poll};
 
 use nalgebra::Vector2;
-use skeg::{Anytime, Controller, Elapsed, real::Real};
+use num_traits::float::FloatCore;
+use skeg::{
+    Anytime, Controller, Elapsed,
+    real::{Real, real},
+};
 
 use super::{Grid, Query, Route, Space};
 
@@ -27,10 +31,11 @@ const MOVES: [(isize, isize); 8] = [
 
 /// Finds the shortest way on a [`Grid`].
 ///
-/// It goes from cell to cell, to any of the 8 neighbors. It does not cut corners: a diagonal step needs both cells next to it to be free. So all legs stay in free
+/// It goes from the middle of a cell to that of any of the 8 neighbors, and starts and ends exactly at the points that you give. It does not cut corners: a diagonal step needs both cells next to it to be free. So all legs stay in free
 /// cells, and with an [inflated](Grid::inflated) grid, a round robot touches nothing.
 ///
-/// The result is the shortest of these ways, to within 0.001 %. A way in any direction can be up to 8 % shorter, so [`shorten`](super::shorten) it.
+/// The result is the shortest of these ways, to within 0.001 % and 2 % of the size of a cell. A long way in any direction can be up to 8 % shorter, and between points
+/// that are only a few cells apart it can be more. So [`shorten`](super::shorten) it.
 ///
 /// [`begin`](Anytime::begin) says `false` if the start or the goal is blocked or outside. It clears a table of the size of the grid. Then each portion looks at up
 /// to 32 cells, and in the end the answer is `None` if there is no way. The memory is 5 bytes per cell, and up to about 100 for each cell that it looks at.
@@ -52,6 +57,8 @@ struct Search<T> {
     query: Query<Vector2<T>>,
     start: usize,
     goal: usize,
+    /// How much shorter a way to the goal can be than one to the middle of its cell.
+    saved: u32,
     /// The cell that is closest to the goal so far: what is left at least, its length, and the cell.
     nearest: (u32, u32, usize),
     is_late: bool,
@@ -87,6 +94,35 @@ impl<T: Real> AStar<T> {
         x.min(y) * DIAGONAL + (x.max(y) - x.min(y)) * STRAIGHT
     }
 
+    /// The length of a step from one cell to a neighbor. The first and the last one do not go from middle to middle.
+    fn leg(&self, search: &Search<T>, from: usize, to: usize, is_straight: bool) -> u32 {
+        if from == search.start || to == search.goal {
+            let distance = self
+                .grid
+                .distance(&self.place(search, from), &self.place(search, to));
+            let cells = distance / self.grid.size();
+            // It is less than 3 cells, so it fits.
+            let length = FloatCore::round(cells * real(f64::from(STRAIGHT)));
+            length.to_u32().unwrap_or(DIAGONAL)
+        } else if is_straight {
+            STRAIGHT
+        } else {
+            DIAGONAL
+        }
+    }
+
+    /// Where a way goes through a cell.
+    fn place(&self, search: &Search<T>, cell: usize) -> Vector2<T> {
+        let [columns, _] = self.grid.shape();
+        if cell == search.start {
+            search.query.from
+        } else if cell == search.goal {
+            search.query.to
+        } else {
+            self.grid.center([cell % columns, cell / columns])
+        }
+    }
+
     /// The cell that this move leads to, if it is allowed.
     fn neighbor(&self, cell: usize, (right, up): (isize, isize)) -> Option<usize> {
         let [columns, _] = self.grid.shape();
@@ -112,20 +148,16 @@ impl<T: Real> AStar<T> {
         let [columns, _] = self.grid.shape();
         let is_complete = end == search.goal;
         let mut points = Vec::new();
-        if is_complete {
+        if end == search.start && is_complete {
             points.push(search.query.to);
-        } else if end != search.start {
-            points.push(self.grid.center([end % columns, end / columns]));
         }
         let mut cell = end;
         while cell != search.start {
+            points.push(self.place(search, cell));
             let (right, up) = MOVES[usize::from(self.moves[cell])];
             cell = cell
                 .wrapping_add_signed(-right)
                 .wrapping_sub(columns.wrapping_mul(up.cast_unsigned()));
-            if cell != search.start {
-                points.push(self.grid.center([cell % columns, cell / columns]));
-            }
         }
         points.push(search.query.from);
         points.reverse();
@@ -159,6 +191,7 @@ impl<T: Real> Controller for AStar<T> {
 
 impl<T: Real> Anytime for AStar<T> {
     fn begin(&mut self, input: &Self::Input, time: Elapsed<T>) -> bool {
+        self.search = None;
         let [columns, rows] = self.grid.shape();
         let free = |point| {
             let cell = self
@@ -181,10 +214,25 @@ impl<T: Real> Anytime for AStar<T> {
         let left = self.at_least(start, goal);
         self.lengths[start] = 0;
         self.open.push(Reverse((left, left, start)));
+        // All ways end with a step from a neighbor to the goal. Compared to one that ends in the middle of the cell, it is at most so much shorter.
+        let middle = self.grid.center([goal % columns, goal / columns]);
+        let off = (input.to - middle) / self.grid.size();
+        let saved = MOVES.iter().map(|(right, up)| {
+            let (x, y) = (real::<T>(*right as f64), real::<T>(*up as f64));
+            let leg = (off - Vector2::new(x, y)).norm() * real(f64::from(STRAIGHT));
+            let step = if *right == 0 || *up == 0 {
+                STRAIGHT
+            } else {
+                DIAGONAL
+            };
+            step.saturating_sub(FloatCore::round(leg).to_u32().unwrap_or(0))
+        });
+        let saved = saved.max().unwrap_or(0);
         self.search = Some(Search {
             query: *input,
             start,
             goal,
+            saved,
             nearest: (left, 0, start),
             is_late: false,
         });
@@ -216,11 +264,17 @@ impl<T: Real> Anytime for AStar<T> {
                     continue;
                 };
                 let is_straight = direction.0 == 0 || direction.1 == 0;
-                let length = length + if is_straight { STRAIGHT } else { DIAGONAL };
+                let length = length + self.leg(&search, cell, next, is_straight);
                 if length < self.lengths[next] {
                     self.lengths[next] = length;
                     self.moves[next] = number;
-                    let left = self.at_least(next, search.goal);
+                    // The ways to all other cells could still save something, so the goal has to wait for them. (The same number for each of them would not
+                    // change their order, so it is enough to add it here.)
+                    let left = if next == search.goal {
+                        search.saved
+                    } else {
+                        self.at_least(next, search.goal)
+                    };
                     self.open.push(Reverse((length + left, left, next)));
                 }
             }

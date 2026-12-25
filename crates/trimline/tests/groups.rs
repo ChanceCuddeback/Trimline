@@ -212,7 +212,14 @@ fn between_two_directions_is_the_shortest_turn() {
         assert!(off.abs() < 1e-9, "{i} {off}");
     }
     let x = Vector3::<f64>::x();
-    for bad in [Vector3::zeros(), x * f64::NAN, x * f64::INFINITY] {
+    // A single wrong number must not hide behind the others.
+    let one = |i: usize, number: f64| {
+        let mut v = Vector3::new(1.0, 2.0, 3.0);
+        v[i] = number;
+        v
+    };
+    let bad = (0..3).flat_map(|i| [one(i, f64::NAN), one(i, f64::INFINITY)]);
+    for bad in bad.chain([Vector3::zeros()]) {
         assert_eq!(Rotation::between(&x, &bad), None);
         assert_eq!(Rotation::between(&bad, &x), None);
     }

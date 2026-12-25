@@ -257,6 +257,7 @@ impl<P: Space> Controller for RrtStar<P> {
 
 impl<P: Space> Anytime for RrtStar<P> {
     fn begin(&mut self, input: &Self::Input, time: Elapsed<P::Scalar>) -> bool {
+        self.goal = None;
         let Query { from, to } = input;
         let distance = self.space.distance(from, to);
         let is_valid = time.is_valid()

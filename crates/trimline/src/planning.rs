@@ -50,6 +50,7 @@ use skeg::real::{Real, real};
 
 /// From where to where.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Query<X> {
     /// Where it is now.
     pub from: X,
@@ -59,6 +60,7 @@ pub struct Query<X> {
 
 /// A way through a space, in straight legs.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Route<X, T> {
     /// From the start to the end.
     pub points: Vec<X>,

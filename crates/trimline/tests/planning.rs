@@ -224,6 +224,33 @@ fn a_star_stops_early_with_what_it_has() {
     assert_eq!((route.points, route.length), (vec![query.from], 0.0));
 }
 
+/// A refused question must not get the answer to an older one.
+fn forgets<X: Clone, P>(mut planner: P, good: &Query<X>, bad: &[Query<X>])
+where
+    P: Anytime<Scalar = f64, Input = Query<X>, Output = Route<X, f64>>,
+{
+    let never = Elapsed::seconds(-1.0);
+    let bad = bad.iter().map(|query| (query, NOW));
+    for (query, time) in bad.chain([(good, never)]) {
+        assert!(planner.begin(good, NOW));
+        assert!(planner.advance().is_pending());
+        assert!(!planner.begin(query, time));
+        assert!(planner.finish().is_none());
+    }
+}
+
+#[test]
+fn a_refused_question_ends_the_last_search() {
+    let wall = Grid::from_fn(60, 60, 1.0, Vector2::zeros(), |x, y| x == 30 && y < 59);
+    let to = |x, y| Query {
+        from: Vector2::new(1.5, 1.5),
+        to: Vector2::new(x, y),
+    };
+    let bad = [to(30.5, 2.5), to(100.0, 1.0), to(f64::NAN, 1.0)];
+    forgets(AStar::new(wall.clone()), &to(50.5, 1.5), &bad);
+    forgets(RrtStar::new(wall, 5.0, 50, 1), &to(50.5, 1.5), &bad);
+}
+
 /// The distance between two cells, in cells.
 fn gap(a: [usize; 2], b: [usize; 2]) -> f64 {
     let gap = |i: usize| (a[i].abs_diff(b[i]) as f64 - 1.0).max(0.0);

@@ -191,6 +191,7 @@ impl<T: Real> Controller for AStar<T> {
 
 impl<T: Real> Anytime for AStar<T> {
     fn begin(&mut self, input: &Self::Input, time: Elapsed<T>) -> bool {
+        self.search = None;
         let [columns, rows] = self.grid.shape();
         let free = |point| {
             let cell = self

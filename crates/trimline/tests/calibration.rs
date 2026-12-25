@@ -243,3 +243,20 @@ mod bytes {
         }
     }
 }
+
+#[test]
+fn a_crooked_position_does_not_block_the_side_next_to_it() {
+    let mut rng = Rng(5);
+    // Between x and z, and then x by 25 degrees towards z. They are only 20 degrees apart.
+    let tilted = Vector3::new(25_f64.to_radians().cos(), 0.0, 25_f64.to_radians().sin());
+    let mut ups = vec![Vector3::new(1.0, 0.0, 1.0), tilted];
+    ups.extend(sides().into_iter().filter(|up| up.x < 0.5));
+    assert_eq!(ups.len(), 7);
+    let mut calibrator = Calibrator::new();
+    let progress = go_through(&mut calibrator, &ups, &mut rng, |_| Vector3::zeros());
+    let Progress::Done(result) = progress else {
+        panic!("{progress:?}")
+    };
+    let off = result.calibration.accel_offset - truth().accel_offset;
+    assert!(off.norm() < 0.1, "{off}");
+}

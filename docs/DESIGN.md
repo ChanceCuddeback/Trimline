@@ -32,6 +32,22 @@ movement first. `manif` does all of this too, and the paper behind it is a good 
 Two differences: a [`Pose`](../crates/trimline/src/pose.rs) keeps its public parts `position` and `rotation`, and there is no `+`. It is called `plus`, because it is not
 the sum of anything.
 
+## Guidance aims at a point ahead (December 2026)
+
+Both followers steer towards a point that is a lookahead distance ahead of the closest one, along the direction of the path. That is one idea with one number to choose
+for the ground and for the air, and it comes with a proof that it gets to the path from any distance.
+
+- **Pure pursuit** looks for the point where a circle around the robot meets the path. There is none if the robot is too far away, and it cuts bends.
+- **A feedback in proportion to the distance** (Samson, Kanayama) has a proof too, but only without a limit for the curvature. From far away it asks for more than the
+  robot can do, and drives circles.
+
+On the ground, the curvature of the path and the turning of the aim get added in advance, so no error remains on a circle.
+
+## Planners count in whole numbers, and with a seed (December 2026)
+
+`AStar` measures lengths in whole numbers, with 239 / 169 in place of √2. So the order of the search is the same everywhere, and the result is
+within 0.001 % of the shortest way over middles of cells. Only the first and the last leg get rounded, because they go to the real start and goal: by up to 2 % of a cell for both. `RrtStar` has its own random numbers from a seed, so that a recording gives the same result again. Its neighbors are the closest ones by
+count and not by distance, because then it does not have to know the volume or the number of dimensions of the space.
 ## A body steps in the turn vector of each step (December 2026)
 
 `Body::step` uses the `rk4` of Skeg for the position, the velocity, the turning rate, and the turn vector since the start of the step. Only at the end, that vector

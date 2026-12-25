@@ -37,3 +37,21 @@ Bodies and pointing, with an inertia that has numbers outside of the diagonal:
 
 The emulator counts instructions, not clock cycles. A Cortex-M4F needs one cycle for most of them and up to 14 for some, and slow flash adds to that. Expect one to two
 times as many cycles. A chip without a floating point unit needs many times more.
+
+## Guidance
+
+Counted in the same way.
+
+| | Instructions |
+|---|---|
+| `Line::new`, with a limit for the jerk | 315 |
+| `Line::sample` | 74 |
+| `Quintic::new` | 346 |
+| `Quintic::sample` | 116 |
+| `Path::dubins` | 6740 |
+| `Path::closest`, 3 parts, from anywhere | 1607 |
+| `PathFollower::step`, 3 parts, near the path | 963 |
+| `LineFollower::step` | 233 |
+
+Trajectories are in 3D. A longer path costs much more only for the first step of a follower, because later it looks just around where it was. The planners need a heap and are not
+measured here.

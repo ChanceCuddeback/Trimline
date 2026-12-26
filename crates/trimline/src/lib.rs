@@ -8,6 +8,7 @@ pub mod attitude;
 pub mod body;
 pub mod guidance;
 pub mod imu;
+pub mod navigation;
 mod planar;
 #[cfg(feature = "alloc")]
 pub mod planning;

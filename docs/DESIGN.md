@@ -77,14 +77,15 @@ What it found at once: the attitude filter needs 5 s at rest for its best accura
 
 ## The attitude filter averages before it corrects (December 2026)
 
-A critical review found that the first version got lost in ordinary situations. What changed, with the largest or typical error of the tilt before and after:
+A critical review found that the first version got lost in ordinary situations. Both versions in the same simulations, with the error of the tilt:
 
 | Situation | Before | Now |
 |---|---|---|
-| lying still at a tilt, in `f32` | lost in 18 of 20 cases | 0.05° |
-| vibration of 5 m/s² at 100 Hz | 4.6° | 0.03° |
-| a minute after a long bend | 11.6°, and it claimed 0.25° | 0.01° |
-| the gyroscope's offset has changed by 4 °/s, after 90 s of rest | stays wrong | 0.01° |
+| lying still at a tilt for two minutes, in `f32`, at 200 readings per second | lost in 19 of 20 cases | 0.05° |
+| vibration of 5 m/s² at about 100 Hz | 2.3°, and 7.7° at worst | 0.03°, and 0.15° at worst |
+| at the end of a bend of 20 s with 2 m/s², after a minute of rest | 11.6° | 6.1° |
+| what it takes for the gyroscope's offset after that bend | 10.9 °/s too much, for good | right |
+| the offset has changed by 4 °/s, after 90 s of rest | 5.5° | 0.02° |
 
 - **It carries the square root of its covariance,** as all filters of Skeg do since 0.1.1. The yaw becomes very uncertain, because nothing shows it. At a tilt, that is in the same
   numbers as the angles that are known well, and `f32` does not have enough digits for both.

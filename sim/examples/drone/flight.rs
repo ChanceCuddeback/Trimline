@@ -38,6 +38,8 @@ const DT: f64 = 0.001;
 const REST: f64 = 8.0;
 /// Seconds between two decisions about where to go.
 const DECIDE: usize = 5;
+/// Readings between two times that it uses the resistance of the air.
+const FEEL: usize = 200;
 
 /// What a flight has to cope with.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +52,8 @@ pub struct Conditions {
     pub gusts: f64,
     /// When the satellites are out of sight, in seconds since the start.
     pub hidden: Option<[f64; 2]>,
+    /// Whether it uses the resistance of the air to know how fast it is.
+    pub feels_air: bool,
     /// Another number is another drone, with other errors of its sensors.
     pub seed: u64,
 }
@@ -98,7 +102,7 @@ pub fn course() -> Chain<Quintic<f32, 3>, 5> {
 struct Autopilot {
     attitude: AttitudeFilter<f32>,
     level: Option<Attitude<f32>>,
-    navigator: Option<LearningNavigator<f32, 15>>,
+    navigator: Option<LearningNavigator<f32, 18>>,
     site: Site,
     way: Chain<Quintic<f32, 3>, 5>,
     flight: Flight<f32>,
@@ -108,6 +112,7 @@ struct Autopilot {
     /// For how long the ground seems to carry it, in s.
     carried: f32,
     has_landed: bool,
+    feels_air: bool,
 }
 
 impl Autopilot {
@@ -127,6 +132,7 @@ impl Autopilot {
             push: None,
             carried: 0.0,
             has_landed: false,
+            feels_air: false,
         }
     }
 
@@ -174,6 +180,10 @@ impl Autopilot {
             return None;
         };
         navigator.step(reading, elapsed)?;
+        // Not on the ground, because that pushes as well. The first second is take-off.
+        if self.feels_air && tick.is_multiple_of(FEEL) && since > 1.0 && !self.has_landed {
+            navigator.feel_air();
+        }
         let motion = self.site.locate(&navigator.now());
         if since < 0.0 || self.has_landed {
             return None;
@@ -313,6 +323,7 @@ pub fn run(conditions: &Conditions) -> (Vec<Sight>, Landing) {
             along: 0.0,
         },
     );
+    autopilot.feels_air = conditions.feels_air;
     // It points down more than north, as in Arizona, and the compass is off by a few degrees.
     let field = Vector3::new(0.08, 0.48, -0.87);
     let off = Rotation::exp(&(random.vector() * 0.05));

@@ -157,6 +157,17 @@ The flight controller also filters its accelerometer at about 10 Hz, and so hide
 
 Its own settings hardly matter: a memory of 100 to 1000 fixes and doubts of 3 to 100 gave about the same results on the flights for tuning.
 
+## The air tells how fast a drone is (December 2026)
+
+The rotors of a drone hold it back in proportion to its speed through the air, and its accelerometer feels that along x and y. `feel_air` compares this with what the navigator believes. So the error of the velocity stays bounded without satellites, and that of the position grows with time instead of its square and faster.
+
+- **Wind and resistance are part of the state,** as the last three errors. Without them, wind would be taken for velocity, and somebody would have to measure the drag. With satellites, both show while the drone turns or changes its speed.
+- **Only one figure for the drag,** the same as for control in `rotors::Drag`. On most of the 36 flights, a line through zero fits to 0.1 to 0.35 m/s² up to 10 m/s. At 20 m/s it gets rough, so the noise grows with the speed.
+- **Averages instead of single readings,** five times per second. The vibration cancels out, and each one costs less than a fix.
+- **The learner does not learn from it.** It takes what is left over for random, but errors of a model last for seconds. When it did learn from it, it blamed the drifts of the sensors, and flights got lost. `NoiseLearner::correct_only` in Skeg came from that.
+- **It ignores what a vertical draught could explain.** A body that leans feels air from above or below along x and y too. Without this, the height got worse on the flights for tuning, and the drag came out more than 20 % too large in a simulation with rising air.
+- **The user says when it flies.** On the ground, the floor pushes instead of the air, and nothing in the readings tells that apart for certain.
+
 ## Flying (December 2026)
 
 From a goal to the motors in four steps: `Flight` (how much to push and how to lean), `Pointing` (the torque), `Mixer` (the thrust of each rotor), `Propeller` (its speed). Each one works alone, and can be replaced.
@@ -170,4 +181,4 @@ From a goal to the motors in four steps: `Flight` (how much to push and how to l
 - **There is no feedforward for the angular acceleration.** It would need the snap of the trajectory, and motors take 30 ms anyway.
 - **Incremental control (INDI) is not in here.** It would feel wind at once instead of seeing the error first. It fits any system, so it would go into Skeg.
 
-`sim/examples/drone` flies all of it together, on sensors that err. It found one mistake that no single test could show: to switch off the motors at the height where the ground should be. With a cheap receiver, that is up to several meters off.
+`sim/examples/drone` flies all of it together, on sensors that err. With 10 s without satellites in gusty wind, all of ten drones land if they feel the air, and eight if they do not. It found one mistake that no single test could show: to switch off the motors at the height where the ground should be. With a cheap receiver, that is up to several meters off.

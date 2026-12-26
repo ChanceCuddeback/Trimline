@@ -6,7 +6,7 @@ use skeg::{
 };
 
 use super::{
-    EARTH_RATE, Fix, Geodetic, Increment, Integrator, NavigationState, Noise, SensorErrors,
+    Air, EARTH_RATE, Fix, Geodetic, Increment, Integrator, NavigationState, Noise, SensorErrors,
     Uncertainty, gravity, is_valid_fix, state::wide,
 };
 use crate::{Rotation, attitude::Attitude, imu::Imu, series::cross_matrix, time::micros};
@@ -79,6 +79,7 @@ impl<T: Real> Aligned<T> {
                 gyro_offset: attitude.bias,
                 ..SensorErrors::none()
             },
+            air: Air::still(),
         };
         let is_valid = state.is_finite() && FloatCore::is_finite(heading);
         is_valid.then_some(Self {
@@ -488,6 +489,7 @@ impl<T: Real, const K: usize> Aligner<T, K> {
                 velocity,
                 orientation,
                 sensor: self.sensor,
+                air: Air::still(),
             },
             uncertainty: Uncertainty {
                 position: fix.position_sigma.max(),
@@ -573,6 +575,7 @@ mod tests {
                 velocity: Vector3::zeros(),
                 orientation: place.level(),
                 sensor: SensorErrors::none(),
+                air: Air::still(),
             };
             let mut sum = Integrator::new();
             for i in 1..=2000_u32 {

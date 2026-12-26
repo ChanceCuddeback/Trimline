@@ -15,7 +15,7 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, SMatrix, SVector, UnitQuaternion, Vector3},
     navigation::{
-        Aligned, Aligner, Compass, EARTH_RATE, Fix, Geodetic, Integrator, LearningNavigator,
+        Air, Aligned, Aligner, Compass, EARTH_RATE, Fix, Geodetic, Integrator, LearningNavigator,
         NavigationState, Navigator, Noise, SensorErrors, Site, Uncertainty, Whereabouts, gravity,
         source,
     },
@@ -224,6 +224,7 @@ fn what_stands_still_stays_there_and_what_moves_goes_around() {
         velocity: Vector3::zeros(),
         orientation: level,
         sensor: SensorErrors::none(),
+        air: Air::still(),
     };
     let mut now = start;
     for _ in 0..50 * 600 {
@@ -399,6 +400,7 @@ const USUAL: Flight = Flight {
         accel: 0.01,
         gyro_drift: 0.000_02,
         accel_drift: 0.001,
+        wind: 0.3,
     },
     uncertainty: Uncertainty {
         position: 5.0,
@@ -409,6 +411,8 @@ const USUAL: Flight = Flight {
         gyro_offset: 0.01,
         scale: 0.01,
         skew: 0.01,
+        wind: 4.0,
+        drag: 0.1,
     },
     antenna: Vector3::new(0.05, -0.1, 0.12),
     late: (0.0, 0.0),
@@ -426,6 +430,7 @@ fn quiet<T: Real>() -> Noise<T> {
         accel: number(noise.accel),
         gyro_drift: number(noise.gyro_drift),
         accel_drift: number(noise.accel_drift),
+        wind: number(noise.wind),
     }
 }
 
@@ -467,6 +472,7 @@ fn fly<T: Real, const N: usize>(
         velocity: start.velocity,
         orientation: start.orientation,
         sensor: SensorErrors::none(),
+        air: Air::still(),
     };
     let guess: NavigationState<f64> = truth.plus(&-wrong);
     truth.sensor = SensorErrors::none();
@@ -481,12 +487,14 @@ fn fly<T: Real, const N: usize>(
             accel: number(noise.accel),
             gyro_drift: number(noise.gyro_drift),
             accel_drift: number(noise.accel_drift),
+            wind: number(noise.wind),
         },
         NavigationState {
             position: guess.position,
             velocity: vector(guess.velocity),
             orientation: Rotation::exp(&vector(guess.orientation.log())),
             sensor: SensorErrors::none(),
+            air: Air::still(),
         },
         &Uncertainty {
             position: number(uncertainty.position),
@@ -497,6 +505,8 @@ fn fly<T: Real, const N: usize>(
             gyro_offset: number(uncertainty.gyro_offset),
             scale: number(uncertainty.scale),
             skew: number(uncertainty.skew),
+            wind: number(4.0),
+            drag: number(0.1),
         },
     )
     .with_antenna(vector(flight.antenna));
@@ -568,6 +578,7 @@ fn fly<T: Real, const N: usize>(
                 accel_matrix: matrix(&sensor.accel_matrix),
                 gyro_matrix: matrix(&sensor.gyro_matrix),
             },
+            air: Air::still(),
         };
         tell(now, &filter, &truth.minus(&known));
     }
@@ -780,6 +791,7 @@ fn standing<const N: usize>(heading: f64) -> (Navigator<f64, N>, Imu<f64>) {
         velocity: Vector3::zeros(),
         orientation: level * Rotation::exp(&(Vector3::z() * heading)),
         sensor: SensorErrors::none(),
+        air: Air::still(),
     };
     let reading = Imu {
         gyro: level.inverse().act(&(Vector3::z() * EARTH_RATE)),
@@ -922,6 +934,7 @@ fn it_does_not_matter_how_the_readings_are_split() {
             velocity: start.velocity,
             orientation: start.orientation,
             sensor: SensorErrors::none(),
+            air: Air::still(),
         };
         let mut filter = Navigator::<f64, 15>::new(quiet(), start, &Uncertainty::default())
             .with_interval(interval);
@@ -1088,6 +1101,7 @@ impl Chip {
             velocity: Vector3::zeros(),
             orientation: Rotation::identity(),
             sensor: SensorErrors::none(),
+            air: Air::still(),
         };
         Self {
             errors: perfect.plus(&wrong).sensor,
@@ -1566,6 +1580,7 @@ fn learn<const N: usize>(
         velocity: truth.velocity.map(|x| x as f32),
         orientation: Rotation::exp(&(truth.orientation * turn).log().map(|x| x as f32)),
         sensor: SensorErrors::none(),
+        air: Air::still(),
     };
     let mut navigator = start(LearningNavigator::new(begin, &chip.known));
     for i in 1..=seconds * 200 {
@@ -1698,6 +1713,7 @@ fn it_learns_about_a_sensor_of_your_own() {
         velocity: Vector3::zeros(),
         orientation: PLACE.level(),
         sensor: SensorErrors::none(),
+        air: Air::still(),
     };
     let mut navigator =
         LearningNavigator::<f32, 15, 9>::new(start, &Uncertainty::default()).with_noise(quiet());
@@ -1766,4 +1782,155 @@ fn a_site_is_a_flat_piece_of_the_earth() {
     assert_eq!(motion.rate, rate);
     let back = site.to_ecef(&motion.pose.position) - there.to_ecef();
     assert!(back.norm() < 1e-6);
+}
+
+/// A drone that is held back by the air and leans as it has to for that, in a wind that never changes. For 60 s with satellites, and 30 s without. It believes that there is no wind, and that its
+/// resistance is 0.35 per second. How far off it is in the end, and what it thinks about the air.
+fn blown<const N: usize>(
+    seed: u64,
+    drag: f64,
+    wind: [f64; 3],
+    mut feel: impl FnMut(&mut LearningNavigator<f32, N>),
+) -> (Vector3<f64>, Air<f32>, f32) {
+    let mut rng = Rng(seed * 15_485_863);
+    let chip = Chip::new(&mut rng, 0.01);
+    let level = PLACE.level::<f64>();
+    let origin = PLACE.to_ecef();
+    let fall = level.inverse().act(&gravity(&origin));
+    // It goes around in two loops of different size, on a map.
+    let turning = [0.5, 0.31];
+    let at = |t: f64| {
+        let [a, b] = turning;
+        let position = Vector3::new(
+            14.0 * (a * t).sin(),
+            18.0 * (b * t).sin(),
+            3.0 * (0.2 * t).sin(),
+        );
+        let velocity = Vector3::new(
+            14.0 * a * (a * t).cos(),
+            18.0 * b * (b * t).cos(),
+            0.6 * (0.2 * t).cos(),
+        );
+        let acceleration = Vector3::new(
+            -14.0 * a * a * (a * t).sin(),
+            -18.0 * b * b * (b * t).sin(),
+            -0.12 * (0.2 * t).sin(),
+        );
+        // What it has to push: thrust along its z axis, and the air along the other two.
+        let through = velocity - Vector3::from(wind);
+        let force = acceleration - fall;
+        let z = (force + through * drag).normalize();
+        // Slowly turning around.
+        let ahead = Vector3::new((0.1 * t).cos(), (0.1 * t).sin(), 0.0);
+        let y = z.cross(&ahead).normalize();
+        let turned = Matrix3::from_columns(&[y.cross(&z), y, z]);
+        let turned = Rotation::from(UnitQuaternion::from_matrix(&turned));
+        (position, velocity, turned, turned.inverse().act(&force))
+    };
+    let (position, velocity, turned, felt) = at(0.0);
+    // The air pushes along x and y, and nothing else does.
+    let through = turned.inverse().act(&(velocity - Vector3::from(wind)));
+    assert!((felt.xy() + through.xy() * drag).norm() < 1e-9);
+    let start = NavigationState {
+        position: origin + level.act(&position),
+        velocity: level.act(&velocity).map(|x| x as f32),
+        orientation: Rotation::exp(&(level * turned).log().map(|x| x as f32)),
+        sensor: SensorErrors::none(),
+        air: Air::still(),
+    };
+    let mut navigator = LearningNavigator::<f32, N>::new(start, &chip.known);
+    let dt = 0.005;
+    for i in 1..=18_000 {
+        let t = f64::from(i) * dt;
+        let (_, _, before, _) = at(t - dt);
+        let (_, _, _, felt) = at(t - 0.5 * dt);
+        let (position, velocity, now, _) = at(t);
+        let rate = (before.inverse() * now).log() / dt;
+        let earth = now
+            .inverse()
+            .act(&level.inverse().act(&(Vector3::z() * EARTH_RATE)));
+        let reading = Imu {
+            gyro: rate + earth,
+            accel: felt,
+        };
+        let reading = chip.reads(&reading, dt, &mut rng);
+        navigator.step(&reading, Elapsed::seconds(0.005)).unwrap();
+        if i % 40 == 0 {
+            if t < 60.0 {
+                let mut off = |sigma: f64| Vector3::from_fn(|_, _| sigma * rng.normal());
+                let position = origin + level.act(&(position + off(0.02)));
+                let velocity = level.act(&(velocity + off(0.05))).map(|x| x as f32);
+                navigator.receive(&Fix::new(position, velocity, 0.02, 0.02, 0.05), 0.0);
+            }
+            feel(&mut navigator);
+        }
+    }
+    let known = navigator.estimate();
+    let truth = origin + level.act(&at(90.0).0);
+    let off = level.inverse().act(&(navigator.now().position - truth));
+    (off, known.mean.air, known.sigma(N - 3))
+}
+
+#[test]
+fn it_learns_the_wind_and_its_resistance_from_flying() {
+    for (seed, drag, wind) in [
+        (1, 0.5, [4.0, -3.0, 0.0]),
+        (2, 0.25, [-6.0, 1.0, 0.0]),
+        (3, 0.4, [0.0; 3]),
+    ] {
+        let (_, air, _) = blown::<18>(seed, drag, wind, |navigator| {
+            assert!(navigator.feel_air().is_some_and(|verdict| verdict.accepted));
+        });
+        let off = [air.wind.x - wind[0] as f32, air.wind.y - wind[1] as f32];
+        assert!(off[0].hypot(off[1]) < 1.0, "{wind:?} {air:?}");
+        assert!(
+            (air.drag / drag as f32 - 1.0).abs() < 0.15,
+            "{drag} {air:?}"
+        );
+    }
+}
+
+#[test]
+fn the_air_holds_the_drift_without_satellites() {
+    let mut squares = [0.0; 2];
+    for seed in 1..=8 {
+        let wind = [5.0, -3.0, 0.0];
+        let (with, _, _) = blown::<18>(seed, 0.4, wind, |navigator| {
+            navigator.feel_air();
+        });
+        let (without, _, _) = blown::<18>(seed, 0.4, wind, |_| {});
+        squares[0] += with.xy().norm_squared() / 8.0;
+        squares[1] += without.xy().norm_squared() / 8.0;
+    }
+    let [with, without] = squares.map(f64::sqrt);
+    println!("{with} {without}");
+    assert!(with < 15.0 && with < 0.5 * without, "{with} {without}");
+}
+
+#[test]
+fn air_that_was_not_felt_for_long_does_not_count() {
+    let mut calls = 0;
+    blown::<18>(4, 0.4, [0.0; 3], |navigator| {
+        calls += 1;
+        // After 0.2 s, at once, and after more than a second.
+        match calls {
+            1 => assert!(navigator.feel_air().is_some() && navigator.feel_air().is_none()),
+            10 => assert!(navigator.feel_air().is_none()),
+            11 => assert!(navigator.feel_air().is_some()),
+            _ => {}
+        }
+    });
+}
+
+#[test]
+fn air_that_rises_is_not_taken_for_wind() {
+    // It leans while it flies curves, so rising air pushes it along its x and y axes as well.
+    for seed in 5..=7 {
+        let (_, air, _) = blown::<18>(seed, 0.4, [2.0, 1.0, 5.0], |navigator| {
+            navigator.feel_air();
+        });
+        let off = (air.wind.x - 2.0).hypot(air.wind.y - 1.0);
+        println!("rising {off} {}", air.drag);
+        assert!(off < 1.0 && (air.drag - 0.4).abs() < 0.06, "{air:?}");
+    }
 }

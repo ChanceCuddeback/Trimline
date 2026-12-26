@@ -13,6 +13,7 @@ fn main() {
         wind: [3.0, -2.0],
         gusts: 1.0,
         hidden: None,
+        feels_air: true,
         seed: 1,
     };
     let (sights, landing) = flight::run(&windy);

@@ -18,8 +18,8 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, Matrix6, SMatrix, SVector, UnitQuaternion, Vector3, Vector6},
     navigation::{
-        EARTH_RATE, Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors, Uncertainty,
-        gravity,
+        Air, EARTH_RATE, Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors,
+        Uncertainty, gravity,
     },
 };
 
@@ -416,12 +416,14 @@ fn compare<T: Real, const N: usize>(
                 accel: single(noise.accel),
                 gyro_drift: single(noise.gyro_drift),
                 accel_drift: single(noise.accel_drift),
+                wind: real(0.3),
             },
             NavigationState {
                 position: start.position,
                 velocity: start.velocity.map(single),
                 orientation: turn,
                 sensor: SensorErrors::none(),
+                air: Air::still(),
             },
             &Uncertainty {
                 position: single(10.0),
@@ -432,6 +434,8 @@ fn compare<T: Real, const N: usize>(
                 gyro_offset: single(setup.gyro_offset),
                 scale: single(scale),
                 skew: single(skew),
+                wind: real(4.0),
+                drag: real(0.1),
             },
         );
         let half = drive.last().unwrap().seconds / 2.0;
@@ -488,6 +492,7 @@ const fn same(setup: Setup) -> Noise<f64> {
         accel: setup.accel,
         gyro_drift: setup.gyro_drift,
         accel_drift: setup.accel_drift,
+        wind: 0.3,
     }
 }
 

@@ -346,6 +346,29 @@ fn the_angle_to_the_aim_shrinks_as_the_docs_say() {
 }
 
 #[test]
+fn it_does_not_jump_to_the_way_back() {
+    // There, a sharp turn, and back beside it, 0.6 m apart. The robot is closer to the way back, because something pushed it there.
+    let mut hairpin = Path::<f64, 3>::new(pose(0.0, 0.0, 0.0));
+    hairpin.push(5.0, 0.0).unwrap();
+    hairpin.push(PI * 0.3, 1.0 / 0.3).unwrap();
+    hairpin.push(5.0, 0.0).unwrap();
+    let pace = Pace {
+        lookahead: 0.5,
+        ..PACE
+    };
+    let mut follower = PathFollower::new(hairpin, pace, 5.0);
+    follower.restore(4.8);
+    let drive = follower.step(&pose(4.8, 0.5, 0.0), Elapsed::seconds(0.01));
+    // It goes on ahead, and back to the right.
+    assert!(
+        (follower.state() - 4.8).abs() < 1e-9,
+        "{}",
+        follower.state()
+    );
+    assert!(drive.unwrap().curvature < 0.0);
+}
+
+#[test]
 fn a_path_goes_straight_on_before_its_start_and_after_its_end() {
     let mut bend = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
     bend.push(FRAC_PI_2, 1.0).unwrap();

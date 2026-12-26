@@ -415,7 +415,8 @@ fn a_steady_turn_is_not_an_offset() {
         filter.ride(world.after(5_000, tip, Vector3::zeros()));
     }
     let mut last = None;
-    for _ in 0..200 * 60 {
+    // For long enough that it would give up what it knows, if the gyroscope could be that far off.
+    for _ in 0..200 * 90 {
         let around = world.turned.transpose() * Vector3::z() * 0.2;
         last = filter.ride(world.after(5_000, |_| around, Vector3::zeros()));
     }

@@ -487,6 +487,26 @@ fn a_push_is_noticed_if_there_are_enough_positions() {
 }
 
 #[test]
+fn positions_that_differ_more_than_the_noise_are_refused() {
+    let refused = |times: f64| {
+        let refused = (0..50).filter(|seed| {
+            let mut bench = cheap(*seed);
+            // Each position is off in a direction of its own, compared to what the calibrator takes for normal.
+            bench.disturbed *= times;
+            let mut ups = bench.sides();
+            ups.extend(edges());
+            let mut calibrator = Calibrate::new(Calibrator::new().with_poses(18));
+            let last = bench.go_through(&mut calibrator, &ups);
+            last == Progress::Failed(Failure::NotGravity)
+        });
+        refused.count()
+    };
+    assert_eq!(refused(1.0), 0);
+    // Four times the noise is 16 times the misfit.
+    assert!(refused(4.0) > 45, "{}", refused(4.0));
+}
+
+#[test]
 fn readings_that_make_no_sense_start_the_position_over() {
     let mut bench = cheap(6);
     let mut calibrator = Calibrate::new(Calibrator::new());

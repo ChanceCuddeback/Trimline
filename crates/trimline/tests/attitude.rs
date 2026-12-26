@@ -5,7 +5,7 @@ mod common;
 use common::Rng;
 use skeg::{
     Controller, Either, Elapsed,
-    kalman::{Estimate, Kalman, SensorModel},
+    kalman::{Estimate, Kalman, Motion, SensorModel},
 };
 use trimline::{
     Manifold, Pair, Rotation,
@@ -403,4 +403,73 @@ fn without_a_compass_it_does_not_believe_to_know_the_yaw() {
         yaw > 0.25 && (yaw / claimed - 1.0).abs() < 0.2,
         "{yaw} {claimed}"
     );
+}
+
+#[test]
+fn the_gyroscope_says_how_its_errors_grow() {
+    let mut rng = Rng(77);
+    for _ in 0..200 {
+        // Up to some rad in one step, as after a gap.
+        let state: Drifting<f64> =
+            Pair(Rotation::exp(&vector(&mut rng, 1.0)), vector(&mut rng, 0.1));
+        let gyroscope = Gyroscope {
+            rate: vector(&mut rng, 1.0),
+            noise: 0.0,
+            drift: 0.0,
+        };
+        let step = gyroscope.step(&state, 0.7);
+        let small = 1e-6;
+        for column in 0..6 {
+            let mut change = Vector6::zeros();
+            change[column] = small;
+            let after = |change: Vector6<f64>| gyroscope.step(&state.plus(&change), 0.7).state;
+            let seen = after(change).minus(&after(-change)) / (2.0 * small);
+            let claimed = step.transition.column(column).into_owned();
+            assert!((seen - claimed).norm() < 1e-7, "{seen} {claimed}");
+        }
+    }
+}
+
+/// A filter that lies still for so many seconds, and what it read all that time.
+fn rested(seconds: u32) -> (AttitudeFilter<f64>, Imu<f64>) {
+    let mut filter = AttitudeFilter::new(Noise::default());
+    let still = Imu {
+        gyro: Vector3::zeros(),
+        accel: Vector3::z() * GRAVITY,
+    };
+    for _ in 0..200 * seconds {
+        filter.step(&still, Elapsed::seconds(DT)).unwrap();
+    }
+    (filter, still)
+}
+
+#[test]
+fn a_gap_makes_it_less_certain_and_ends_the_rest() {
+    let (filter, still) = rested(5);
+    for (gap, stays) in [(0.15, true), (0.3, false), (0.9, false)] {
+        let mut filter = filter;
+        let before = filter.step(&still, Elapsed::seconds(DT)).unwrap();
+        let after = filter.step(&still, Elapsed::seconds(gap)).unwrap();
+        // Somebody turned it by 5 rad/s² in the middle, and back. The gyroscope sees nothing of that.
+        let missed = 5.0 * (gap / 2.0) * (gap / 2.0);
+        let more = after.yaw_sigma().powi(2) - before.yaw_sigma().powi(2);
+        assert!(missed < 3.0 * more.sqrt(), "{missed} {more}");
+        assert_eq!(filter.state().unwrap().rest.micros > 1_000_000, stays);
+    }
+}
+
+#[test]
+fn a_strong_push_counts_less() {
+    // Something hits it from the side for half a second, with as much as gravity. Up is felt 45° off then.
+    let (mut filter, still) = rested(5);
+    let hit = Imu {
+        accel: still.accel + Vector3::x() * GRAVITY,
+        ..still
+    };
+    let mut worst = 0.0_f64;
+    for _ in 0..100 {
+        let seen = filter.step(&hit, Elapsed::seconds(DT)).unwrap();
+        worst = worst.max(seen.up().angle(&Vector3::z()).to_degrees());
+    }
+    assert!(worst < 0.5, "{worst}");
 }

@@ -83,10 +83,12 @@
 //! 15 states is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
 //! them. And it carries the square root of the covariance, so that `f32` is enough.
 
+mod alignment;
 mod earth;
 mod increment;
 mod state;
 
+pub use alignment::{Aligned, Aligner, Compass};
 pub use earth::{EARTH_RATE, Geodetic, gravity};
 pub use increment::{Increment, Integrator};
 use nalgebra::{Matrix3, SMatrix, SVector, Vector3, Vector6};
@@ -205,6 +207,16 @@ impl<T: Real> Fix<T> {
             velocity_sigma: Vector3::new(speed, speed, speed),
         }
     }
+}
+
+/// Whether all numbers of a fix make sense, and those of its age.
+fn is_valid_fix<T: Real>(fix: &Fix<T>, age: T) -> bool {
+    age >= T::zero()
+        && all_finite(&fix.position)
+        && all_finite(&fix.velocity)
+        && [fix.position_sigma, fix.velocity_sigma]
+            .iter()
+            .all(|sigma| sigma.iter().all(|x| *x > T::zero()))
 }
 
 /// Where something is right now.
@@ -524,13 +536,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
     ///
     /// The verdict tells how well it fitted. `None` if it is older than what the filter remembers, or if a number makes no sense. Nothing changes then.
     pub fn receive(&mut self, fix: &Fix<T>, age: T) -> Option<Verdict<T>> {
-        let is_valid = age >= T::zero()
-            && all_finite(&fix.position)
-            && all_finite(&fix.velocity)
-            && [fix.position_sigma, fix.velocity_sigma]
-                .iter()
-                .all(|sigma| sigma.iter().all(|x| *x > T::zero()));
-        if !is_valid {
+        if !is_valid_fix(fix, age) {
             return None;
         }
         let then = self.at(age)?;

@@ -5,8 +5,8 @@ use trimline::navigation::{LearningNavigator, Navigator, Noise};
 use crate::{
     receiver::Receiver,
     trial::{
-        Begin, Candidate, Estimator, FromNothing, Misled, Outages, ReceiverOnly, Scenario,
-        Unfiltered,
+        Airborne, Begin, Candidate, Estimator, FromNothing, Misled, Outages, ReceiverOnly,
+        Scenario, Unfiltered,
     },
 };
 
@@ -38,8 +38,20 @@ pub const OUTAGE: Scenario = Scenario {
     settle: 5.0,
 };
 
+/// The same for longer. Only the longer flights have this.
+pub const LONG_OUTAGE: Scenario = Scenario {
+    name: "15 s without satellites",
+    receiver: Receiver::PRECISE,
+    outages: Some(Outages {
+        first: 10.0,
+        length: 15.0,
+        every: 25.0,
+    }),
+    settle: 5.0,
+};
+
 /// All of them.
-pub const SCENARIOS: [Scenario; 3] = [CHEAP, PRECISE, OUTAGE];
+pub const SCENARIOS: [Scenario; 4] = [CHEAP, PRECISE, OUTAGE, LONG_OUTAGE];
 
 /// Goes straight on from the last fix.
 pub const RECEIVER: Candidate = Candidate {
@@ -139,6 +151,34 @@ pub const LEARNING_FIFTEEN: Candidate = Candidate {
     },
 };
 
+/// Feels the resistance of the air as well.
+pub const AIR: Candidate = Candidate {
+    name: "18, feels the air",
+    start: |begin| {
+        let navigator =
+            Navigator::<f32, 18>::new(Noise::default(), begin.state, &begin.uncertainty);
+        Box::new(Airborne::new(navigator))
+    },
+};
+
+/// The same, and learns the noise.
+pub const LEARNING_AIR: Candidate = Candidate {
+    name: "18, learns and feels the air",
+    start: |begin| {
+        let navigator = LearningNavigator::<f32, 18>::new(begin.state, &begin.uncertainty);
+        Box::new(Airborne::new(navigator))
+    },
+};
+
+/// The same with all errors of the sensor.
+pub const LEARNING_AIR_THIRTY: Candidate = Candidate {
+    name: "30, learns and feels the air",
+    start: |begin| {
+        let navigator = LearningNavigator::<f32, 30>::new(begin.state, &begin.uncertainty);
+        Box::new(Airborne::new(navigator))
+    },
+};
+
 /// Everything is wrong by this factor: the noise of the motion sensor, and what the receiver claims.
 fn fixed(begin: &Begin, wrong: f32) -> Box<dyn Estimator> {
     let usual = Noise::default();
@@ -188,7 +228,7 @@ pub const TOO_CAREFUL_LEARNING: Candidate = Candidate {
 };
 
 /// All of them. [`TWENTY_SEVEN`] is what the others are compared with.
-pub const CANDIDATES: [Candidate; 13] = [
+pub const CANDIDATES: [Candidate; 16] = [
     RECEIVER,
     FIFTEEN,
     TWENTY_ONE,
@@ -198,6 +238,9 @@ pub const CANDIDATES: [Candidate; 13] = [
     UNFILTERED,
     LEARNING_FIFTEEN,
     LEARNING,
+    AIR,
+    LEARNING_AIR,
+    LEARNING_AIR_THIRTY,
     TOO_SURE,
     TOO_SURE_LEARNING,
     TOO_CAREFUL,

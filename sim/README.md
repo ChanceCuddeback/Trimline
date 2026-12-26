@@ -67,16 +67,26 @@ A simulated second takes a few milliseconds, and each run gives the same result.
 cargo run --release --features download --example drone
 ```
 
-The tests fly it 40 times, with ten different sets of sensor errors for each condition. How far it is from where it should be, on average (RMS) and at the worst:
+The tests fly it with ten different sets of sensor errors for each condition. How far it is from where it should be, on average (RMS) and at the worst:
 
-| Conditions | RMS | Worst |
-|---|---|---|
-| no wind, precise receiver (RTK) | 0.08 m | 0.17 m |
-| wind of 3.6 m/s and gusts | 0.12 m | 0.33 m |
-| the same, and 5 s without satellites | 1.3 m | 6.9 m |
-| the same wind, cheap receiver | 2.7 m | 5.3 m |
+| Conditions | RMS | Worst | Landed upright |
+|---|---|---|---|
+| no wind, precise receiver (RTK) | 0.07 m | 0.17 m | 10 of 10 |
+| wind of 3.6 m/s and gusts | 0.12 m | 0.33 m | 10 of 10 |
+| the same, and 5 s without satellites | 1.1 m | 5.4 m | 10 of 10 |
+| the same wind, cheap receiver | 2.7 m | 5.3 m | 10 of 10 |
 
-With the cheap receiver, it keeps within 0.4 m of where it believes to be. The rest are the lasting errors of the receiver. All of them landed upright.
+With the cheap receiver, it keeps within 0.4 m of where it believes to be. The rest are the lasting errors of the receiver.
+
+Without satellites, it takes the resistance of its rotors as a hint of how fast it is, see `LearningNavigator::feel_air`. How far it is off on the map after 10 s without them, over 200 drones for each figure:
+
+| Wind of 3.6 m/s | With `feel_air`: half are within | 95 % are within | Without it: half | 95 % |
+|---|---|---|---|---|
+| steady | 2.0 m | 4.6 m | 8.1 m | 19 m |
+| with gusts of 1 m/s | 6.5 m | 12 m | 8.1 m | 19 m |
+
+It cannot tell a gust from its own velocity. And the height drifts as before, by up to 10 m, because there is no barometer. So **about a quarter to a third of them fly into the ground during these 10 s,** with and without it, and 9 to 15 % do not end upright. They do not count in this table.
+After 5 s without satellites, all 200 landed upright, and the difference is small.
 
 ## MuJoCo
 

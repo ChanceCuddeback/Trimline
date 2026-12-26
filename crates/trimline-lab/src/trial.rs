@@ -6,8 +6,8 @@ use trimline::{
     Rotation,
     imu::Imu,
     navigation::{
-        Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator, Noise, SensorErrors,
-        Uncertainty, Whereabouts,
+        Air, Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator, Noise,
+        SensorErrors, Uncertainty, Whereabouts,
     },
 };
 
@@ -96,6 +96,62 @@ impl<E: Estimator> Estimator for Misled<E> {
 
     fn covariance(&self) -> Option<SMatrix<f64, 9, 9>> {
         self.0.covariance()
+    }
+}
+
+/// An algorithm that can use the resistance of the air.
+pub trait FeelsAir: Estimator {
+    /// Uses what it felt since the last call.
+    fn feel_air(&mut self);
+}
+
+impl<const N: usize> FeelsAir for Navigator<f32, N> {
+    fn feel_air(&mut self) {
+        let _ = Self::feel_air(self);
+    }
+}
+
+impl<const N: usize, const S: usize> FeelsAir for LearningNavigator<f32, N, S> {
+    fn feel_air(&mut self) {
+        let _ = Self::feel_air(self);
+    }
+}
+
+/// Lets an algorithm feel the air five times per second.
+#[derive(Clone, Debug)]
+pub struct Airborne<E> {
+    inner: E,
+    /// Seconds since the last time.
+    since: f32,
+}
+
+impl<E> Airborne<E> {
+    /// From now on.
+    pub const fn new(inner: E) -> Self {
+        Self { inner, since: 0.0 }
+    }
+}
+
+impl<E: FeelsAir> Estimator for Airborne<E> {
+    fn step(&mut self, reading: &Imu<f32>, seconds: f32) {
+        self.inner.step(reading, seconds);
+        self.since += seconds;
+        if self.since > 0.2 {
+            self.since = 0.0;
+            self.inner.feel_air();
+        }
+    }
+
+    fn receive(&mut self, fix: &Fix<f32>, age: f32) {
+        self.inner.receive(fix, age);
+    }
+
+    fn now(&self) -> Option<Whereabouts<f32>> {
+        self.inner.now()
+    }
+
+    fn covariance(&self) -> Option<SMatrix<f64, 9, 9>> {
+        self.inner.covariance()
     }
 }
 
@@ -259,6 +315,7 @@ fn begin(truth: &Moment, random: &mut Random) -> Begin {
             velocity: (truth.velocity + any(uncertainty.velocity)).map(|x| x as f32),
             orientation: Rotation::exp(&orientation.log().map(|x| x as f32)),
             sensor: SensorErrors::none(),
+            air: Air::still(),
         },
         uncertainty,
     }

@@ -9,7 +9,8 @@ use skeg::{
 };
 
 use super::{
-    Fix, Geodetic, NavigationState, Navigator, NavigatorState, Noise, Uncertainty, Whereabouts,
+    Felt, Fix, Geodetic, NavigationState, Navigator, NavigatorState, Noise, Uncertainty,
+    Whereabouts,
     state::{ACCEL_OFFSET, GYRO_OFFSET, POSITION, TURN},
 };
 use crate::{imu::Imu, series::cross_matrix};
@@ -135,7 +136,7 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 /// ```
 /// use trimline::imu::{GRAVITY, Imu};
 /// use trimline::nalgebra::Vector3;
-/// use trimline::navigation::{Fix, Geodetic, LearningNavigator, NavigationState, SensorErrors, Uncertainty, source};
+/// use trimline::navigation::{Air, Fix, Geodetic, LearningNavigator, NavigationState, SensorErrors, Uncertainty, source};
 /// use trimline::skeg::{Controller, Elapsed};
 ///
 /// let place = Geodetic { latitude: 0.58, longitude: -1.95, height: 340.0 };
@@ -144,6 +145,7 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 ///     velocity: Vector3::zeros(),
 ///     orientation: place.level(),
 ///     sensor: SensorErrors::none(),
+///     air: Air::still(),
 /// };
 /// let mut navigator = LearningNavigator::<f32, 27>::new(start, &Uncertainty::default());
 ///
@@ -169,9 +171,13 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 /// The errors of a cheap receiver last for minutes. All that shows is how much it scatters from fix to fix, so the position follows its lasting errors, as with every such filter. But the receiver claims both together.
 /// So [`covariance`](Self::covariance) takes the rest of that claim for a lasting error and adds it. [`estimate`](Self::estimate) does not.
 ///
+/// # What the air tells
+///
+/// [`feel_air`](Self::feel_air) corrects the state, but nothing is learned from it. What a simple model of the air gets wrong lasts for as long as a curve does, and it would blame the sensors for that.
+///
 /// # What it costs
 ///
-/// With 27 errors, it needs a chip with 256 KB of memory, and a fix takes about four times as long as without learning. With 15, it fits into 128 KB, and on recorded flights it is almost as good.
+/// With 27 errors, it needs a chip with 256 KB of memory, and a fix takes about four times as long as without learning. With 15 or 18, it fits into 128 KB, and on recorded flights it is almost as good.
 /// See `boards/emulated` for the figures.
 ///
 /// `S` is the number of sources: [`source::OWN`], and one more for each kind of noise of your own sensors. `N` and `K` are as for the [`Navigator`].
@@ -338,6 +344,34 @@ impl<T: Real, const N: usize, const S: usize, const K: usize> LearningNavigator<
         Some(self.correct_scaled(expected.residual, expected.jacobian, &noises))
     }
 
+    /// See [`Navigator::feel_air`]. It learns no noise from that, because the model of the air is not off at random, but in the same way for the same motion.
+    pub fn feel_air(&mut self) -> Option<Verdict<T>> {
+        let Felt {
+            residual,
+            slope,
+            noise,
+        } = self.navigator.breeze()?;
+        self.follow();
+        let Learned { known, verdict } = self.learner.correct_only(
+            &self.navigator.state.known,
+            self.navigator.gate,
+            residual,
+            slope,
+            noise,
+        );
+        let adopted = self.navigator.adopt(known);
+        Some(Verdict {
+            accepted: adopted && verdict.accepted,
+            ..verdict
+        })
+    }
+
+    /// Tells the learner what happened since the last correction.
+    fn follow(&mut self) {
+        self.since.tell(&mut self.learner);
+        self.since = Since::nothing();
+    }
+
     /// See [`Navigator::see`]. `source` is the number of that sensor, from [`source::OWN`] on, and `sigma` the first guess for it.
     ///
     /// # Panics
@@ -384,8 +418,7 @@ impl<T: Real, const N: usize, const S: usize, const K: usize> LearningNavigator<
         jacobian: SMatrix<T, M, N>,
         noises: &[(usize, SMatrix<T, M, M>)],
     ) -> Verdict<T> {
-        self.since.tell(&mut self.learner);
-        self.since = Since::nothing();
+        self.follow();
         let Learned { known, verdict } = self.learner.correct(
             &self.navigator.state.known,
             self.navigator.gate,
@@ -407,6 +440,7 @@ impl<T: Real, const N: usize, const S: usize, const K: usize> LearningNavigator<
             accel: self.guess.accel * self.scale(ACCEL),
             gyro_drift: self.guess.gyro_drift * self.scale(GYRO_DRIFT),
             accel_drift: self.guess.accel_drift * self.scale(ACCEL_DRIFT),
+            wind: self.guess.wind,
         }
     }
 }

@@ -4,8 +4,9 @@ use std::path::Path;
 
 use trimline_lab::{
     lineup::{
-        ALIGNED, CHEAP, DATASHEET, FIFTEEN, LEARNING, LEARNING_FIFTEEN, OUTAGE, PRECISE, RECEIVER,
-        TOO_CAREFUL_LEARNING, TOO_SURE_LEARNING, TWENTY_SEVEN, UNFILTERED,
+        ALIGNED, CHEAP, DATASHEET, FIFTEEN, LEARNING, LEARNING_AIR, LEARNING_FIFTEEN, LONG_OUTAGE,
+        OUTAGE, PRECISE, RECEIVER, TOO_CAREFUL_LEARNING, TOO_SURE_LEARNING, TWENTY_SEVEN,
+        UNFILTERED,
     },
     receiver::Receiver,
     recording::{Error, Recording},
@@ -118,4 +119,24 @@ fn it_learns_the_noise_of_a_real_drone() {
     for claimed in [precise.claimed, drift.claimed] {
         assert!(claimed.iter().all(|x| (0.1..6.0).contains(x)), "{claimed}");
     }
+}
+
+#[test]
+fn a_real_drone_feels_the_air() {
+    // This flight is fast, and has a gap of 15 s.
+    let flight = flight();
+    let (without, with) = (
+        score(&flight, &LONG_OUTAGE, &LEARNING),
+        score(&flight, &LONG_OUTAGE, &LEARNING_AIR),
+    );
+    assert!(with.velocity_rms < 0.8 * without.velocity_rms);
+    assert!(with.cep95 < without.cep95);
+    assert!(
+        with.claimed.iter().all(|x| (0.02..6.0).contains(x)),
+        "{}",
+        with.claimed
+    );
+    // It does no harm while there are satellites.
+    let precise = score(&flight, &PRECISE, &LEARNING_AIR);
+    assert!(precise.cep < 0.035 && precise.cep95 < 0.15 && precise.velocity_rms < 0.4);
 }

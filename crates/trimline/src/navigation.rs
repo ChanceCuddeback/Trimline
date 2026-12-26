@@ -6,7 +6,7 @@
 //! ```
 //! use trimline::imu::{GRAVITY, Imu};
 //! use trimline::nalgebra::Vector3;
-//! use trimline::navigation::{Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors, Uncertainty};
+//! use trimline::navigation::{Air, Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors, Uncertainty};
 //! use trimline::skeg::{Controller, Elapsed};
 //!
 //! let place = Geodetic { latitude: 0.58, longitude: -1.95, height: 340.0 };
@@ -16,6 +16,7 @@
 //!     velocity: Vector3::zeros(),
 //!     orientation: place.level(),
 //!     sensor: SensorErrors::none(),
+//!     air: Air::still(),
 //! };
 //! let mut navigator = Navigator::<f32, 27>::new(Noise::default(), start, &Uncertainty::default());
 //!
@@ -41,6 +42,8 @@
 //!
 //! Positions, velocities and directions are along the axes of the Earth (ECEF). [`Geodetic`] converts from and to latitude, longitude and height, and
 //! [`Geodetic::level`] from and to the axes of a map.
+//!
+//! For a drone, three more can come after them: the wind to the east and to the north, and how much the rotors hold it back. See [`Air`]. So with 18, 24 or 30 errors, it can [feel the air](Navigator::feel_air).
 //!
 //! # What it needs
 //!
@@ -82,6 +85,19 @@
 //! [`Navigator`] believes the [`Noise`] that you state. [`LearningNavigator`] finds out by itself how much each sensor scatters and drifts. On the flights above, half of its positions after 5 s without satellites are within 1.05 m instead
 //! of 1.7 m, although it begins with ten times too much noise. It needs more memory and computing time.
 //!
+//! # Longer without satellites
+//!
+//! The rotors of a drone hold it back in proportion to its speed through the air, and its accelerometer feels that. With [`feel_air`](LearningNavigator::feel_air), this keeps the velocity from drifting away, without another sensor.
+//! On the same 18 flights, `LearningNavigator<f32, 18>` with it against `LearningNavigator<f32, 27>` without:
+//!
+//! | After | Half of all positions are within | 95 % are within | RMS of the velocity |
+//! |---|---|---|---|
+//! | 5 s without satellites | 1.02 m instead of 1.05 m | 5.91 m instead of 7.46 m | 1.16 m/s instead of 1.40 m/s |
+//! | 15 s | 5.41 m instead of 7.81 m | 20.61 m instead of 86.28 m | 2.39 m/s instead of 5.82 m/s |
+//!
+//! There is no wind in a hall. With wind, it is only tested in simulations: it finds out about the wind while satellites are there. Later on, it cannot tell a change of the wind from one of its own velocity.
+//! It does not help with the height.
+//!
 //! # What it costs
 //!
 //! With 27 errors, 7 KB of memory, and about 340 000 instructions for each of the 50 large steps per second. That is 2 to 4 ms on a chip with 168 MHz. So run it next to the loop that keeps a drone
@@ -110,7 +126,7 @@ pub use alignment::{Aligned, Aligner, Compass};
 pub use earth::{EARTH_RATE, Geodetic, Site, gravity};
 pub use increment::{Increment, Integrator};
 pub use learning::{LearningNavigator, LearningState, source};
-use nalgebra::{Matrix3, SMatrix, SVector, Vector3, Vector6};
+use nalgebra::{Matrix2, Matrix3, SMatrix, SVector, Vector2, Vector3, Vector6};
 use skeg::{
     Controller, Elapsed,
     kalman::{Estimate, Offset, Prediction, RootEstimate, Step, Verdict},
@@ -118,9 +134,10 @@ use skeg::{
     real::{Real, all_finite, real},
 };
 use state::{
-    ACCEL_OFFSET, ACCEL_SCALE, ACCEL_SKEW, GYRO_OFFSET, POSITION, TURN, VELOCITY, sensitivity, wide,
+    ACCEL_OFFSET, ACCEL_SCALE, ACCEL_SKEW, GYRO_OFFSET, POSITION, TURN, VELOCITY, has_air,
+    sensitivity, wide, without_air,
 };
-pub use state::{NavigationState, SensorErrors};
+pub use state::{Air, NavigationState, SensorErrors};
 
 use crate::{Rotation, imu::Imu, series::cross_matrix, time::micros};
 
@@ -138,16 +155,19 @@ pub struct Noise<T> {
     pub gyro_drift: T,
     /// How fast the accelerometer's offset wanders, in m/s³/√Hz.
     pub accel_drift: T,
+    /// How fast the wind changes, in m/s²/√Hz. After a second, it is different by about this many m/s. Only for [navigators that feel the air](Navigator::feel_air).
+    pub wind: T,
 }
 
 impl<T: Real> Default for Noise<T> {
-    /// 0.005 rad/s/√Hz, 0.3 m/s²/√Hz, 0.000 02 rad/s²/√Hz and 0.001 m/s³/√Hz.
+    /// 0.005 rad/s/√Hz, 0.3 m/s²/√Hz, 0.000 02 rad/s²/√Hz, 0.001 m/s³/√Hz and 0.3 m/s²/√Hz.
     fn default() -> Self {
         Self {
             gyro: real(0.005),
             accel: real(0.3),
             gyro_drift: real(0.000_02),
             accel_drift: real(0.001),
+            wind: real(0.3),
         }
     }
 }
@@ -186,10 +206,14 @@ pub struct Uncertainty<T> {
     pub scale: T,
     /// How far the axes are from right angles, in rad, for both sensors.
     pub skew: T,
+    /// In m/s, to the east and to the north.
+    pub wind: T,
+    /// The resistance of the air, in 1/s. See [`Air::drag`].
+    pub drag: T,
 }
 
 impl<T: Real> Default for Uncertainty<T> {
-    /// 5 m, 0.5 m/s, 2°, 10°, 0.2 m/s², 0.01 rad/s, 1 % and 0.01 rad.
+    /// 5 m, 0.5 m/s, 2°, 10°, 0.2 m/s², 0.01 rad/s, 1 %, 0.01 rad, 4 m/s and 0.1 per second.
     fn default() -> Self {
         Self {
             position: real(5.0),
@@ -200,6 +224,8 @@ impl<T: Real> Default for Uncertainty<T> {
             gyro_offset: real(0.01),
             scale: real(0.01),
             skew: real(0.01),
+            wind: real(4.0),
+            drag: real(0.1),
         }
     }
 }
@@ -316,11 +342,41 @@ pub struct NavigatorState<T, const N: usize, const K: usize> {
     rate: Vector3<T>,
     /// The ends of the last large steps, the newest one last.
     past: heapless::Vec<Past<T>, K>,
+    /// What was felt of the air since that was last used.
+    breeze: Breeze<T>,
+}
+
+/// What the accelerometer felt sideways, compared to what the air should do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+    ))
+)]
+struct Breeze<T> {
+    /// Felt minus expected along x and y, added up over time, in m/s.
+    difference: Vector2<T>,
+    /// The sum of the readings, each times its seconds.
+    raw: Vector3<T>,
+    seconds: T,
+}
+
+impl<T: Real> Breeze<T> {
+    fn nothing() -> Self {
+        Self {
+            difference: Vector2::zeros(),
+            raw: Vector3::zeros(),
+            seconds: T::zero(),
+        }
+    }
 }
 
 /// An error-state Kalman filter for a motion sensor and a satellite receiver. See the [module docs](self).
 ///
-/// `N` is how many errors it estimates: 15, 21 or 27. `K` is how many large steps it remembers for fixes that come late. With 50 of them per second, 16 are enough for
+/// `N` is how many errors it estimates: 15, 21 or 27, or 18, 24 or 30 if it should [feel the air](Self::feel_air). `K` is how many large steps it remembers for fixes that come late. With 50 of them per second, 16 are enough for
 /// 0.3 s, which is more than usual receivers need.
 #[derive(Clone, Debug)]
 #[doc(alias = "INS")]
@@ -342,8 +398,8 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
     pub fn new(noise: Noise<T>, start: NavigationState<T>, uncertainty: &Uncertainty<T>) -> Self {
         const {
             assert!(
-                N == 15 || N == 21 || N == 27,
-                "a navigator has 15, 21 or 27 errors"
+                without_air(N) == 15 || without_air(N) == 21 || without_air(N) == 27,
+                "a navigator has 15, 21 or 27 errors, or three more for the air"
             );
             assert!(K >= 2, "it has to remember at least two steps");
         }
@@ -370,8 +426,14 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             uncertainty.skew,
             uncertainty.skew,
         ];
-        for i in VELOCITY..N {
+        for i in VELOCITY..without_air(N) {
             covariance[(i, i)] = square(others[i / 3 - 1]);
+        }
+        if has_air(N) {
+            let of_air = [uncertainty.wind, uncertainty.wind, uncertainty.drag];
+            for (i, sigma) in of_air.into_iter().enumerate() {
+                covariance[(N - 3 + i, N - 3 + i)] = square(sigma);
+            }
         }
         Self {
             noise,
@@ -388,6 +450,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
                 },
                 rate: Vector3::zeros(),
                 past: heapless::Vec::new(),
+                breeze: Breeze::nothing(),
             },
         }
     }
@@ -474,6 +537,21 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
         let increment = state.recent.take();
         let known = &state.known.estimate().mean;
         let step = known.step(&increment, &raw, &self.noise);
+        if has_air(N) {
+            // As it was in the middle of the step.
+            let half = real::<T>(0.5);
+            let middle = NavigationState {
+                velocity: (known.velocity + step.state.velocity) * half,
+                orientation: known.orientation * Rotation::exp(&(increment.turned.log() * half)),
+                ..*known
+            };
+            let sensor = &known.sensor;
+            let felt = sensor.accel_matrix * (raw.accel - sensor.accel_offset * increment.seconds);
+            let expected = middle.through_air() * (-known.air.drag * increment.seconds);
+            state.breeze.difference += (felt - expected).xy();
+            state.breeze.raw += raw.accel;
+            state.breeze.seconds += increment.seconds;
+        }
         state.known = state.known.moved(&step);
         state.micros += micros(increment.seconds);
         if state.past.is_full() {
@@ -562,7 +640,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
 
         let mut seen = SMatrix::<T, 9, N>::zeros();
         let mut put = |row: usize, column: usize, block: Matrix3<T>| {
-            if column + 3 <= N {
+            if column + 3 <= without_air(N) {
                 seen.fixed_view_mut::<3, 3>(row, column).copy_from(&block);
             }
         };
@@ -635,6 +713,52 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
         })
     }
 
+    /// Uses the resistance of the air: a drone that moves is held back by its rotors, and its accelerometer feels that along x and y. So it knows how fast it moves through the air,
+    /// without any other sensor. While satellites are there, it finds out about the wind and about its own resistance, and without them, its velocity drifts no further than the wind changes.
+    ///
+    /// Call this about five times per second **while it flies** and nothing else touches it. On the ground or in a hand, something else pushes, and it would learn nonsense. It uses everything
+    /// since the last call. If that is more than a second ago, it starts over and gives `None`, as it does after less than 0.05 s.
+    ///
+    /// # How far it can be trusted
+    ///
+    /// It only knows [resistance in proportion to the speed](crate::rotors::Drag). On 36 recorded flights of a racing drone, that was off by 0.1 to 0.35 m/s² up to about 10 m/s, and by 0.5 to 1.6 m/s² in most flights with
+    /// 20 m/s. These errors last as long as a curve does, so it counts them as 0.3 m/s² and a tenth of the speed per second.
+    /// It knows nothing about air that moves up or down. So for a body that leans, it ignores what such a draught could explain.
+    ///
+    /// This needs a navigator with 18, 24 or 30 errors. For others, it does not compile.
+    pub fn feel_air(&mut self) -> Option<Verdict<T>> {
+        let Felt {
+            residual,
+            slope,
+            noise,
+        } = self.breeze()?;
+        Some(self.correct(residual, slope, noise))
+    }
+
+    /// The average difference between what was felt of the air and what was expected. Starts over.
+    fn breeze(&mut self) -> Option<Felt<T, N>> {
+        const { assert!(has_air(N), "only 18, 24 or 30 errors include the air") }
+        let Breeze {
+            difference,
+            raw,
+            seconds,
+        } = core::mem::replace(&mut self.state.breeze, Breeze::nothing());
+        if !(seconds >= real(0.05) && seconds <= real(1.0)) {
+            return None;
+        }
+        let known = &self.estimate().mean;
+        let speed = known.through_air().norm();
+        let sigma = real::<T>(ROUGH) + real::<T>(ROUGHER) * speed;
+        let up = known.position.normalize().map(real::<T>);
+        let up = known.orientation.inverse().act(&up).xy();
+        let draught = up * (known.air.drag * real(DRAUGHT));
+        Some(Felt {
+            residual: difference / seconds,
+            slope: known.air_slope::<N>(&(raw / seconds)),
+            noise: Matrix2::identity() * (sigma * sigma) + draught * draught.transpose(),
+        })
+    }
+
     /// Uses a direction that is known, such as that of the Earth's magnetic field from a compass. `seen` is along the axes of the body and `known` along those of the Earth. Both have the length
     /// 1, and `sigma` is how far `seen` is off, in rad.
     ///
@@ -688,9 +812,30 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             past.orientation = past.orientation * Rotation::exp(&part(6));
             past.rate -= before.sensor.gyro_matrix * step.fixed_rows::<3>(GYRO_OFFSET);
         }
+        let breeze = &mut self.state.breeze;
+        if breeze.seconds > T::zero() {
+            let slope = before.air_slope::<N>(&(breeze.raw / breeze.seconds));
+            breeze.difference -= slope * step * breeze.seconds;
+        }
         self.state.known = known;
         true
     }
+}
+
+/// How far off the resistance of the air is, in m/s², and how much more for each m/s.
+const ROUGH: f64 = 0.3;
+const ROUGHER: f64 = 0.1;
+
+/// How fast air may move up or down, in m/s. Much more than it does, so that whatever could come from that does not count.
+const DRAUGHT: f64 = 20.0;
+
+/// What the accelerometer felt of the air.
+struct Felt<T, const N: usize> {
+    /// Along x and y of the body, in m/s², compared to what the filter predicts.
+    residual: Vector2<T>,
+    /// How that changes with the state.
+    slope: SMatrix<T, 2, N>,
+    noise: Matrix2<T>,
 }
 
 /// How far a fix is from what the filter predicts.
@@ -752,6 +897,7 @@ mod tests {
             velocity: Vector3::new(12.0, -7.0, 3.0),
             orientation: Rotation::exp(&Vector3::new(0.3, -0.2, 2.0)),
             sensor: SensorErrors::none(),
+            air: Air::still(),
         };
         let fly = |from: NavigationState<f64>| {
             let mut all =

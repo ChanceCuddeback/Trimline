@@ -19,7 +19,7 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
     navigation::{
-        Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator,
+        Air, Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator,
         Noise as MotionNoise, SensorErrors, Uncertainty,
     },
     pointing::{Pointing, Slew, Target, Tracking, aim},
@@ -37,18 +37,27 @@ fn panic(info: &PanicInfo) -> ! {
     }
 }
 
-/// The emulated processor takes 32 ns for each instruction, and its timer counts with 25 MHz. So a count is
-/// 1.25 instructions.
+/// How many instructions something takes, over 64 inputs.
 fn cost<T>(what: &str, mut work: impl FnMut(usize) -> T) {
     let (mut total, mut most) = (0, 0);
     for i in 0..64 {
-        let start = SYST::get_current();
-        black_box(work(black_box(i)));
-        let count = (start.wrapping_sub(SYST::get_current())) & 0x00FF_FFFF;
+        let count = count(|| work(black_box(i)));
         total += count;
         most = most.max(count);
     }
-    let (usual, most) = (total * 10 / 8 / 64, most * 10 / 8);
+    print(total / 64, most, what);
+}
+
+/// How far the timer gets during one call. The emulated processor takes 32 ns for each instruction, and its timer counts with 25 MHz. So a count is
+/// 1.25 instructions.
+fn count<T>(work: impl FnOnce() -> T) -> u32 {
+    let start = SYST::get_current();
+    black_box(work());
+    start.wrapping_sub(SYST::get_current()) & 0x00FF_FFFF
+}
+
+fn print(usual: u32, most: u32, what: &str) {
+    let (usual, most) = (usual * 10 / 8, most * 10 / 8);
     hprintln!("{:>7} instructions, {:>7} at most: {}", usual, most, what);
 }
 
@@ -132,6 +141,8 @@ fn everything() {
     navigation::<21>();
     navigation::<27>();
     learning::<15>();
+    learning::<18>();
+    air();
     alignment();
     bodies(&turns, &poses);
     guidance(&turns);
@@ -185,6 +196,7 @@ fn navigation<const N: usize>() {
         velocity: Vector3::zeros(),
         orientation: place.level(),
         sensor: SensorErrors::none(),
+        air: Air::still(),
     };
     let mut navigator =
         Navigator::<f32, N>::new(MotionNoise::default(), start, &Uncertainty::default());
@@ -216,6 +228,7 @@ fn learning<const N: usize>() {
         velocity: Vector3::zeros(),
         orientation: place.level(),
         sensor: SensorErrors::none(),
+        air: Air::still(),
     };
     let mut navigator = LearningNavigator::<f32, N>::new(start, &Uncertainty::default());
     let reading = Imu::from_dps_and_g([10.0, -5.0, 20.0], [0.1, 0.2, 1.0]);
@@ -230,6 +243,39 @@ fn learning<const N: usize>() {
         navigator.receive(&fix, 0.1).is_some()
     });
     hprintln!("{:>7} bytes", size_of::<LearningNavigator<f32, N>>());
+}
+
+/// To feel the resistance of the air. It needs some time since the last call, and that is not counted.
+#[inline(never)]
+fn air() {
+    let place = Geodetic {
+        latitude: 0.58,
+        longitude: -1.95,
+        height: 340.0,
+    };
+    let start = NavigationState {
+        position: place.to_ecef(),
+        velocity: Vector3::zeros(),
+        orientation: place.level(),
+        sensor: SensorErrors::none(),
+        air: Air::still(),
+    };
+    let mut navigator = LearningNavigator::<f32, 18>::new(start, &Uncertainty::default());
+    let reading = Imu::from_dps_and_g([1.0, -0.5, 2.0], [0.0, 0.01, 1.0]);
+    let (mut total, mut most) = (0, 0);
+    for _ in 0..64 {
+        for _ in 0..100 {
+            navigator.step(&reading, Elapsed::seconds(0.001));
+        }
+        let felt = count(|| {
+            navigator
+                .feel_air()
+                .expect("0.1 s have passed since the last time")
+        });
+        total += felt;
+        most = most.max(felt);
+    }
+    print(total / 64, most, "feel_air");
 }
 
 /// Finding the first orientation, while it speeds up and brakes.

@@ -1,4 +1,4 @@
-use nalgebra::{Matrix3, SMatrix, SVector, Vector3};
+use nalgebra::{Matrix3, SMatrix, SVector, Vector2, Vector3};
 use num_traits::float::FloatCore;
 use skeg::{
     kalman::Step,
@@ -22,6 +22,16 @@ pub(super) const ACCEL_SCALE: usize = 15;
 pub(super) const GYRO_SCALE: usize = 18;
 pub(super) const ACCEL_SKEW: usize = 21;
 pub(super) const GYRO_SKEW: usize = 24;
+
+/// How many of `n` errors belong to the body and its motion sensor. The other three, if there are any, belong to the air: they are always the last ones.
+pub(super) const fn without_air(n: usize) -> usize {
+    if has_air(n) { n - 3 } else { n }
+}
+
+/// Whether there are errors for the air.
+pub(super) const fn has_air(n: usize) -> bool {
+    n.is_multiple_of(6)
+}
 
 /// Which row and column of a matrix the three skews are.
 const SKEWS: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
@@ -79,6 +89,35 @@ impl<T: Real> SensorErrors<T> {
     }
 }
 
+/// What the air does to something with rotors, for a [`Navigator`](super::Navigator) that [feels it](super::Navigator::feel_air).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+    ))
+)]
+pub struct Air<T> {
+    /// How strongly the air holds it back along x and y of the body: the acceleration for each m/s through the air, in 1/s. That is [`Drag::across`](crate::rotors::Drag::across) divided by the
+    /// mass.
+    pub drag: T,
+    /// How fast the air moves to the east and to the north, in m/s. (Wind reports say where it comes **from**.)
+    pub wind: Vector2<T>,
+}
+
+impl<T: Real> Air<T> {
+    /// No wind, and a resistance of 0.35 per second, as usual for small drones. A racing drone had 0.30 to 0.45 in most of 36 flights.
+    #[must_use]
+    pub fn still() -> Self {
+        Self {
+            drag: real(0.35),
+            wind: Vector2::zeros(),
+        }
+    }
+}
+
 /// How a corrected value changes with the offset, the scales and the skews that correct it. `raw` is the reading without the offset.
 pub(super) fn sensitivity<T: Real>(matrix: &Matrix3<T>, raw: &Vector3<T>) -> [Matrix3<T>; 3] {
     let mut skews = Matrix3::zeros();
@@ -94,7 +133,7 @@ pub(super) fn sensitivity<T: Real>(matrix: &Matrix3<T>, raw: &Vector3<T>) -> [Ma
 ///
 /// # Steps
 ///
-/// A step has 15, 21 or 27 numbers, in this order. The first five kinds are those of Groves:
+/// A step has 15, 21 or 27 numbers, in this order, or three more for the air. The first five kinds are those of Groves:
 ///
 /// | Numbers | What | Unit |
 /// |---|---|---|
@@ -107,6 +146,7 @@ pub(super) fn sensitivity<T: Real>(matrix: &Matrix3<T>, raw: &Vector3<T>) -> [Ma
 /// | 18 to 20 | scales of the gyroscope | 1 |
 /// | 21 to 23 | skews of the accelerometer: x with y, x with z, y with z | rad |
 /// | 24 to 26 | skews of the gyroscope | rad |
+/// | the last three of 18, 24 or 30 | wind to the east and to the north, and the resistance of the air | m/s and 1/s |
 ///
 /// Position and velocity move on their own, and not along the arc of a [`Pose`](crate::Pose), so that a satellite receiver does not teach a wrong heading.
 /// [`Pose`](crate::Pose#in-a-filter) tells more.
@@ -128,11 +168,20 @@ pub struct NavigationState<T> {
     pub orientation: Rotation<T>,
     /// What corrects the motion sensor.
     pub sensor: SensorErrors<T>,
+    /// What the air does. It only matters to a [`Navigator`](super::Navigator) with 18, 24 or 30 errors.
+    pub air: Air<T>,
 }
 
 impl<T: Real, const N: usize> Manifold<T, N> for NavigationState<T> {
     fn plus(&self, step: &SVector<T, N>) -> Self {
         let part = |i: usize| step.fixed_rows::<3>(i).into_owned();
+        let many = without_air(N);
+        let mut air = self.air;
+        if has_air(N) {
+            let change = part(many);
+            air.wind += change.xy();
+            air.drag += change.z;
+        }
         let mut sensor = self.sensor;
         sensor.accel_offset += part(ACCEL_OFFSET);
         sensor.gyro_offset += part(GYRO_OFFSET);
@@ -141,11 +190,11 @@ impl<T: Real, const N: usize> Manifold<T, N> for NavigationState<T> {
             (&mut sensor.gyro_matrix, GYRO_SCALE, GYRO_SKEW),
         ] {
             for (i, place) in SKEWS.into_iter().enumerate() {
-                if let Some(change) = step.get(scale + i) {
-                    matrix[(i, i)] += *change;
+                if scale + i < many {
+                    matrix[(i, i)] += step[scale + i];
                 }
-                if let Some(change) = step.get(skew + i) {
-                    matrix[place] += *change;
+                if skew + i < many {
+                    matrix[place] += step[skew + i];
                 }
             }
         }
@@ -154,13 +203,20 @@ impl<T: Real, const N: usize> Manifold<T, N> for NavigationState<T> {
             velocity: self.velocity + part(VELOCITY),
             orientation: self.orientation * Rotation::exp(&part(TURN)),
             sensor,
+            air,
         }
     }
 
     fn minus(&self, from: &Self) -> SVector<T, N> {
         let mut step = SVector::<T, N>::zeros();
+        let many = without_air(N);
+        if has_air(N) {
+            let wind = self.air.wind - from.air.wind;
+            step.fixed_rows_mut::<2>(many).copy_from(&wind);
+            step[many + 2] = self.air.drag - from.air.drag;
+        }
         let mut put = |i: usize, value: Vector3<T>| {
-            if i + 3 <= N {
+            if i + 3 <= many {
                 step.fixed_rows_mut::<3>(i).copy_from(&value);
             }
         };
@@ -196,6 +252,7 @@ impl<T: Real> NavigationState<T> {
             velocity,
             orientation,
             sensor,
+            air,
         } = self;
         let (w, v) = orientation.quaternion();
         all_finite(position)
@@ -206,6 +263,8 @@ impl<T: Real> NavigationState<T> {
             && all_finite(&sensor.gyro_offset)
             && all_finite(&sensor.accel_matrix)
             && all_finite(&sensor.gyro_matrix)
+            && all_finite(&air.wind)
+            && FloatCore::is_finite(air.drag)
     }
 
     /// Where it is after a short time in which a perfect sensor felt this.
@@ -231,6 +290,7 @@ impl<T: Real> NavigationState<T> {
             velocity,
             orientation: Rotation::exp(&earth) * self.orientation * *turned,
             sensor: self.sensor,
+            air: self.air,
         }
     }
 
@@ -258,7 +318,7 @@ impl<T: Real> NavigationState<T> {
 
         let mut transition = SMatrix::<T, N, N>::identity();
         let mut put = |row: usize, column: usize, block: Matrix3<T>| {
-            if column + 3 <= N {
+            if column + 3 <= without_air(N) {
                 transition
                     .fixed_view_mut::<3, 3>(row, column)
                     .copy_from(&block);
@@ -317,11 +377,68 @@ impl<T: Real> NavigationState<T> {
             spread[(ACCEL_OFFSET + i, ACCEL_OFFSET + i)] = square(noise.accel_drift) * dt;
             spread[(GYRO_OFFSET + i, GYRO_OFFSET + i)] = square(noise.gyro_drift) * dt;
         }
+        if has_air(N) {
+            for i in 0..2 {
+                let wind = without_air(N) + i;
+                spread[(wind, wind)] = square(noise.wind) * dt;
+            }
+        }
         Step {
             state: self.moved(increment),
             transition,
             noise: spread,
         }
+    }
+}
+
+/// The directions to the east and to the north, along the axes of the Earth. On a ball, which is off by up to 0.2°. That does not matter for wind.
+fn map<T: Real>(position: &Vector3<f64>) -> [Vector3<T>; 2] {
+    let up = position.normalize();
+    // At a pole, every direction is as good as any other.
+    let east = Vector3::z()
+        .cross(&up)
+        .try_normalize(1e-9)
+        .unwrap_or_else(Vector3::x);
+    [east.map(real::<T>), up.cross(&east).map(real::<T>)]
+}
+
+impl<T: Real> NavigationState<T> {
+    /// How fast it moves through the air, along the axes of the body.
+    pub(super) fn through_air(&self) -> Vector3<T> {
+        let [east, north] = map(&self.position);
+        let wind = east * self.air.wind.x + north * self.air.wind.y;
+        self.orientation.inverse().act(&(self.velocity - wind))
+    }
+
+    /// How what the accelerometer feels along x and y differs from what the resistance of the air should be, if errors of the state change: predicted minus corrected. `raw` is an average reading.
+    pub(super) fn air_slope<const N: usize>(&self, raw: &Vector3<T>) -> SMatrix<T, 2, N> {
+        let mut slope = SMatrix::<T, 2, N>::zeros();
+        let mut put = |column: usize, block: &Matrix3<T>| {
+            if column + 3 <= without_air(N) {
+                slope
+                    .fixed_view_mut::<2, 3>(0, column)
+                    .copy_from(&block.fixed_view::<2, 3>(0, 0));
+            }
+        };
+        let (drag, through) = (self.air.drag, self.through_air());
+        let back = self.orientation.inverse().matrix();
+        put(TURN, &(cross_matrix(&through) * -drag));
+        put(VELOCITY, &(back * -drag));
+        let sensor = &self.sensor;
+        let by = sensitivity(&sensor.accel_matrix, &(raw - sensor.accel_offset));
+        for (by, column) in by.iter().zip([ACCEL_OFFSET, ACCEL_SCALE, ACCEL_SKEW]) {
+            put(column, &-by);
+        }
+        if has_air(N) {
+            let [east, north] = map(&self.position);
+            let last = without_air(N);
+            for (i, direction) in [east, north].iter().enumerate() {
+                let blown = back * direction * drag;
+                slope.set_column(last + i, &blown.xy());
+            }
+            slope.set_column(last + 2, &-through.xy());
+        }
+        slope
     }
 }
 
@@ -333,12 +450,12 @@ const PUSHED: f64 = 5.0;
 
 #[cfg(test)]
 mod tests {
-    use nalgebra::{SMatrix, SVector, Vector3};
+    use nalgebra::{SMatrix, SVector, Vector2, Vector3};
     use skeg::manifold::Manifold;
 
     use super::{
         super::{Geodetic, Integrator},
-        Imu, NavigationState, Noise, POSITION, SensorErrors, TURN, VELOCITY,
+        Air, Imu, NavigationState, Noise, POSITION, SensorErrors, TURN, VELOCITY,
     };
     use crate::Rotation;
 
@@ -361,6 +478,7 @@ mod tests {
             velocity: Vector3::zeros(),
             orientation: place.level(),
             sensor: SensorErrors::none(),
+            air: Air::still(),
         }
         .plus(&step)
     }
@@ -423,6 +541,35 @@ mod tests {
     }
 
     #[test]
+    fn what_the_air_does_changes_as_small_differences_do() {
+        let mut start = start();
+        start.air.wind = Vector2::new(3.0, -5.0);
+        let raw = Vector3::new(-2.0, 1.5, 12.0);
+        let predicted = |state: &NavigationState<f64>| {
+            let reading = Imu {
+                gyro: Vector3::zeros(),
+                accel: raw,
+            };
+            let felt = state.sensor.correct(&reading).accel;
+            -(state.through_air() * state.air.drag).xy() - felt.xy()
+        };
+        let claimed = start.air_slope::<30>(&raw);
+        for column in 0..30 {
+            let mut change = SVector::<f64, 30>::zeros();
+            change[column] = 1e-3;
+            let seen = (predicted(&start.plus(&change)) - predicted(&start.plus(&-change))) / 2e-3;
+            let off = (seen - claimed.column(column)).norm();
+            assert!(off < 1e-5, "{column}: {seen} {}", claimed.column(column));
+        }
+        // Wind to the east is what blows along x of a map.
+        start.velocity = Vector3::zeros();
+        start.air.wind = Vector2::new(3.0, 0.0);
+        let level = Geodetic::from_ecef(&start.position).level::<f64>();
+        start.orientation = level;
+        assert!((start.through_air() + Vector3::x() * 3.0).norm() < 0.02);
+    }
+
+    #[test]
     fn it_is_a_state_for_a_filter() {
         let x = start();
         let a = SVector::<f64, 27>::from_fn(|i, _| 0.02 * (i as f64 - 13.0));
@@ -438,6 +585,14 @@ mod tests {
         let few: SVector<f64, 15> = y.minus(&x);
         assert_eq!(few, back.fixed_rows::<15>(0));
         assert_eq!(x.plus(&few).sensor.accel_matrix, x.sensor.accel_matrix);
+        // With the air, only its three come after them.
+        let more = SVector::<f64, 18>::from_fn(|i, _| 0.1 + 0.01 * i as f64);
+        let y = x.plus(&more);
+        assert_eq!(y.sensor.accel_matrix, x.sensor.accel_matrix);
+        assert!((y.air.wind.x - 0.25).abs() < 1e-12 && (y.air.drag - 0.62).abs() < 1e-12);
+        let back: SVector<f64, 18> = y.minus(&x);
+        assert!((back - more).amax() < 1e-8);
+        assert_eq!(x.plus(&a).air, x.air);
         assert_eq!(
             x.orientation.inverse() * x.orientation,
             Rotation::identity()

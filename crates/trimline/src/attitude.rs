@@ -38,7 +38,7 @@
 //! - **How a drone leans.** Propellers push along the axis of the drone, and so that is what the accelerometer feels, however
 //!   it is tilted. Only the drag of the air gives it away. Without drag, such as in a simple simulation, the filter
 //!   slowly comes to believe that the drone is level. A drone that leans for more than some seconds needs to know its
-//!   velocity, for instance from a satellite receiver or a camera. That is navigation, and not in this library yet.
+//!   velocity, for instance from a satellite receiver. That is what [`navigation`](crate::navigation) is for.
 //!
 //! # How exact it is
 //!

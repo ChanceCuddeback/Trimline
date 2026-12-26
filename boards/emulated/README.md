@@ -26,6 +26,20 @@ Counted in December 2026 with Rust 1.101, in `f32`, optimized for speed. Average
 `AttitudeFilter::step` takes about 8100 on average. At 200 readings per second and 64 MHz, that is 3 to 5 % of the chip's time. Ten times per second, when it corrects itself, it takes up
 to 22 000. That is 0.3 to 0.7 ms, so do not call it from something that has to be faster than that.
 
+## Navigation
+
+`Navigator` with 1000 readings per second. Every 20th of them comes with a large step.
+
+| Errors | A reading | A large step | A fix that is 0.1 s late | Bytes kept |
+|---|---|---|---|---|
+| 15 | 1 300 | 71 000 | 215 000 | 3 272 |
+| 21 | 1 300 | 170 000 | 339 000 | 5 000 |
+| 27 | 1 300 | 341 000 | 552 000 | 7 304 |
+
+With 27 errors, 50 large steps and 5 fixes per second, that is 21 million instructions per second: 13 to 25 % of a chip with 168 MHz. A large step takes 2 to 4 ms there, so **it must not run in the loop that keeps the drone
+level.** Run it next to that, with a lower priority. Its matrices need stack
+on top of the bytes that it keeps. Nobody has measured how much, but it runs in the 128 KB of this chip.
+
 Bodies and pointing, with an inertia that has numbers outside of the diagonal:
 
 | | Instructions |

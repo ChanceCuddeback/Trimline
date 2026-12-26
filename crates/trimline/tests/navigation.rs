@@ -933,3 +933,116 @@ fn it_does_not_matter_how_the_readings_are_split() {
         assert!(position < 0.05 && velocity < 0.01, "{position} {velocity}");
     }
 }
+
+#[test]
+fn an_antenna_that_is_far_away_swings_along() {
+    // 2 m away, so that a wrong heading of 10° puts it 35 cm off.
+    let flight = Flight {
+        antenna: Vector3::new(1.5, -1.0, 0.8),
+        ..USUAL
+    };
+    let score = score::<f64, 27>(&flight, 6, Drone::lively, 5.0);
+    assert!((0.8..1.2).contains(&score.all), "{}", score.all);
+    // An antenna that swings shows how the body turns, so a rover that turns on the spot learns its heading from it. It has to turn back and
+    // forth: during a steady turn, a wrong heading looks like an offset of the accelerometer.
+    let turning = |t: f64| Rotation::exp(&(Vector3::z() * (2.0 * (0.7 * t).sin())));
+    let rate = |t: f64| 1.4 * (0.7 * t).cos();
+    let level = PLACE.level::<f64>();
+    let (still, _) = standing::<15>(0.15);
+    let antenna = Vector3::x() * 2.0;
+    let mut filter = still.with_antenna(antenna);
+    for i in 1..=8000_u32 {
+        let now = f64::from(i) * 0.005;
+        let turned = level * turning(now - 0.0025);
+        let reading = Imu {
+            gyro: Vector3::z() * rate(now - 0.0025)
+                + turned.inverse().act(&(Vector3::z() * EARTH_RATE)),
+            accel: turned.inverse().act(&-gravity(&PLACE.to_ecef())),
+        };
+        filter.step(&reading, Elapsed::seconds(0.005)).unwrap();
+        if i % 40 == 0 {
+            let turned = level * turning(now);
+            let position = PLACE.to_ecef() + turned.act(&antenna);
+            let velocity = turned.act(&(Vector3::y() * (2.0 * rate(now))));
+            filter.receive(&Fix::new(position, velocity, 0.5, 0.5, 0.05), 0.0);
+        }
+    }
+    let truth = level * turning(40.0);
+    let off: Vector3<f64> = (truth.inverse() * filter.now().orientation).log();
+    assert!(off.norm() < 0.01, "{off}");
+}
+
+#[test]
+fn what_it_remembers_gets_corrected_too() {
+    // Two late fixes at the same time say the same. The second one is no surprise any more.
+    let (mut filter, reading) = standing::<15>(0.0);
+    for _ in 0..200 {
+        filter.step(&reading, Elapsed::seconds(0.005)).unwrap();
+    }
+    let position = PLACE.to_ecef() + Vector3::new(8.0, -6.0, 5.0);
+    let velocity = Vector3::new(0.8, 0.5, -0.6);
+    let fix = Fix::new(position, velocity, 0.1, 0.1, 0.01);
+    let first = filter.receive(&fix, 0.2).unwrap();
+    let second = filter.receive(&fix, 0.2).unwrap();
+    assert!(
+        first.surprise > 5.0 && second.surprise < 0.01 * first.surprise,
+        "{first:?} {second:?}"
+    );
+    // It goes on moving since then.
+    let now = filter.now();
+    let expected = position + velocity * 0.2;
+    assert!(
+        (now.position - expected).norm() < 0.02,
+        "{}",
+        now.position - expected
+    );
+}
+
+#[test]
+fn a_receiver_is_worse_upwards() {
+    let (mut filter, reading) = standing::<15>(0.0);
+    for _ in 0..200 {
+        filter.step(&reading, Elapsed::seconds(0.005)).unwrap();
+    }
+    filter.receive(
+        &Fix::new(PLACE.to_ecef(), Vector3::zeros(), 0.1, 50.0, 0.1),
+        0.0,
+    );
+    let spread = claimed(&filter).fixed_view::<3, 3>(6, 6).into_owned();
+    let level = PLACE.level::<f64>().matrix();
+    let sigma = (level.transpose() * spread * level)
+        .diagonal()
+        .map(f64::sqrt);
+    // It began with 5 m on each axis.
+    assert!(sigma.x < 0.11 && sigma.y < 0.11 && sigma.z > 4.0, "{sigma}");
+}
+
+#[test]
+fn what_happens_between_readings_is_a_guess() {
+    // Somebody turned it by 0.3 rad and pushed it by 1 m/s while no reading came for half a second.
+    let (mut filter, reading) = standing::<15>(0.0);
+    let block =
+        |filter: &Navigator<f64, 15>, i: usize| claimed(filter).fixed_view::<3, 3>(i, i).trace();
+    for _ in 0..200 {
+        filter.step(&reading, Elapsed::seconds(0.005)).unwrap();
+    }
+    let before = (block(&filter, 0), block(&filter, 3));
+    filter.step(&reading, Elapsed::seconds(0.5)).unwrap();
+    let more = (block(&filter, 0) - before.0, block(&filter, 3) - before.1);
+    assert!(more.0.sqrt() > 0.3 && more.1.sqrt() > 1.0, "{more:?}");
+}
+
+#[test]
+fn it_finds_its_heading_even_from_a_bad_guess() {
+    let uncertainty = Uncertainty {
+        heading: 0.7,
+        ..USUAL.uncertainty
+    };
+    let flight = Flight {
+        uncertainty,
+        ..USUAL
+    };
+    let score = score::<f64, 27>(&flight, 10, Drone::lively, 30.0);
+    assert!((0.8..1.2).contains(&score.all), "{}", score.all);
+    assert!(score.typical[0].to_degrees() < 0.5);
+}

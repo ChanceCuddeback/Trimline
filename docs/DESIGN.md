@@ -103,7 +103,21 @@ A step of a `BodyState` moves the position along the axes of the world, although
 believes that these tell something about how the body is turned, and becomes sure of a heading that it cannot know. (That is a known weakness of extended Kalman filters for `SE(3)`:
 their linear equations depend on the present guess.) A pose is right for what is measured from the body.
 
-## Navigation comes later (December 2026)
+## Navigation is an error-state filter in the axes of the Earth (December 2026)
 
-Working out where something is needs a filter for position, velocity, attitude and the offsets of two sensors, with delays and outliers of satellites and cameras. That is a project of
-its own, with tests of its own, and what is in here does not need it. Until then, a program can build a filter from `BodyState` and Skeg's `Kalman`.
+It is made for a small drone with cheap sensors. The equations are those of Groves for ECEF. What was decided on top of that:
+
+- **27 errors.** Groves publishes filters with 15 states, and 17 for one that uses the distances to the satellites. The rest are the scales and skews of his model of a sensor. On his data with his cheap sensor,
+  the typical error of the velocity falls from 0.15 m/s to 0.08 to 0.10 m/s with them. The size is a parameter, because a small chip cannot afford all.
+- **Only what can be known.** Each sensor has three skews and not six. The other three say how it is turned in its case. Nothing shows that, so it ends up in the orientation, and has to be found at
+  a workbench.
+- **The error of the orientation is a step of our `Rotation`,** about the axes of the body. Groves has it along those of the Earth. With the same states, both give the same results.
+- **The position is `f64`, all else can be `f32`.** An `f32` has steps of half a meter at the surface of the Earth. Ten minutes of flight in both differ by less than 2 cm.
+- **Coning and sculling: small rotations instead of a sum of turn vectors.** Savage's sum is the usual way. In our test, it left 3.5 % of the drift that a wobble causes, and the product of rotations leaves 0.01 %, because
+  it is exact in how the parts add up. It costs an exponential per reading.
+- **A late fix is compared with where the body was,** and the equations tell how errors of today showed at that time. PX4 and ArduPilot run the whole filter in the past instead, and predict from there. That needs
+  a second filter for the present, and is no more exact as long as the noise of the motion sensor in 0.2 s is small.
+
+**How it was checked.** The drives and the sizes of all errors come from the software for the book of Groves. They are motions, so the tests make the readings from them. The filter that it is compared with is
+written anew from his equations: it is not his own program. Drones come from formulas, where everything is known. Over 20 flights, the squared error compared to what the filter claims is 0.97,
+and 1 is perfect. **It has not seen a recording of a real flight yet.**

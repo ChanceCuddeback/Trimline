@@ -44,12 +44,31 @@
 //!
 //! # What it needs
 //!
-//! - **A start.** It has to know where it is and how it is turned, roughly. An error of the heading of up to about 20° is fine. More of it makes the equations wrong, and
-//!   without a compass, a drone has to get its heading in another way. [`AttitudeFilter`](crate::attitude::AttitudeFilter) tells what is up.
+//! - **A start.** It has to know where it is and how it is turned, roughly. A heading that is off by 40° is fine if you say so in
+//!   [`Uncertainty`] and the drone flies around soon. If nobody has any idea of it, the equations are wrong, so get one from a compass or from a short flight straight on.
+//!   [`AttitudeFilter`](crate::attitude::AttitudeFilter) tells what is up.
 //! - **All readings of the motion sensor,** as fast as it has them. They get added up with the corrections for [coning and sculling](Integrator), and only 50 times per second, the
 //!   filter does its large calculations.
 //! - **Movement.** What is wrong with the sensor only shows if it is pushed and turned. A drone that hovers learns nothing about its heading from satellites, nor about
 //!   the scales of the gyroscope. [`Navigator::estimate`] tells what is known. One that flies bends and speeds up learns both.
+//!
+//! # How exact it is
+//!
+//! In simulations of a drone that flies around with up to 10 m/s, with a cheap sensor that nobody calibrated, and a receiver that is off by 1.5 m to each side and by 3 m in height, five times per second:
+//!
+//! | | Typical error after 30 s |
+//! |---|---|
+//! | position | 0.4 m |
+//! | velocity | 0.08 m/s |
+//! | tilt and heading together | 0.35° |
+//! | position after 20 s without satellites | 7 m |
+//!
+//! It claims just that. A real receiver is worse, because its errors last, see below.
+//!
+//! # What it costs
+//!
+//! With 27 errors, 7 KB of memory, and about 340 000 instructions for each of the 50 large steps per second. That is 2 to 4 ms on a chip with 168 MHz. So run it next to the loop that keeps a drone
+//! level, and not in it. `boards/emulated` has the figures for the smaller ones.
 //!
 //! # What it does not do
 //!
@@ -61,7 +80,7 @@
 //! # Where it comes from
 //!
 //! The equations are those of Paul D. Groves, "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems", 2nd edition, for the axes of the Earth. His own filter with
-//! 15 states is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
+//! 15 states, written anew, is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
 //! them. And it carries the square root of the covariance, so that `f32` is enough.
 
 mod earth;

@@ -37,6 +37,8 @@
 //! - **A slow loop.** Run it at least 10 times in the time of `1 / bandwidth`, and let sensors and motors together be late by a tenth of that time at most.
 //! - **Large turns at the torque limit.** If the target is far away and does not move there by itself, the body gets faster than it can brake,
 //!   and overshoots. Use a [`Slew`] whose acceleration leaves some torque to spare.
+//! - **A drone that has to know how it leans.** [`AttitudeFilter`](crate::attitude::AttitudeFilter) alone cannot tell that for long, see
+//!   [there](crate::attitude#what-it-cannot-know).
 //! - **Almost half a turn away,** both ways are equally short, and noise decides. A [`Slew`] decides only once.
 
 use nalgebra::{Matrix3, Vector3};

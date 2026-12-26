@@ -6,7 +6,7 @@ no `unsafe`, and builds on [Skeg](https://github.com/ChanceCuddeback/Skeg).
 ## What belongs in here
 
 Everything that knows that it is about a body in space: rotations and poses, motion sensors, attitude and navigation, rigid
-bodies, pointing, guidance and planning.
+bodies, pointing, guidance and planning. Navigation is not there yet, see [the decision](docs/DESIGN.md#navigation-comes-later-december-2026).
 
 - **Math that fits any system goes into Skeg:** filters, controllers, solvers. Trimline gives them states and models.
 - **Moving data goes into [Surf](https://github.com/ChanceCuddeback/Surf).** Nothing in here looks at a clock or does I/O. Elapsed time is an

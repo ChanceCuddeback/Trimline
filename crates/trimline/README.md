@@ -19,7 +19,7 @@ assert!((step[0] - 1.0).abs() < 1e-6 && step.fixed_rows::<3>(3).norm() < 1e-6);
 It adds to [Skeg](https://github.com/ChanceCuddeback/Skeg), which has filters and controllers for any system.
 [Surf](https://github.com/ChanceCuddeback/Surf) runs both on real hardware.
 
-> **Status:** just begun. The API will change.
+> **Status:** just begun. The API will change. There is no navigation yet: nothing in here works out where something is.
 
 ## What is in it
 

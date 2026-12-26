@@ -18,8 +18,8 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
     navigation::{
-        Aligner, Fix, Geodetic, NavigationState, Navigator, Noise as MotionNoise, SensorErrors,
-        Uncertainty,
+        Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator,
+        Noise as MotionNoise, SensorErrors, Uncertainty,
     },
     pointing::{Pointing, Slew, Target, Tracking, aim},
     skeg::{Controller, Elapsed},
@@ -115,9 +115,12 @@ fn main() -> ! {
     navigation::<15>();
     navigation::<21>();
     navigation::<27>();
+    learning::<15>();
     alignment();
     bodies(&turns, &poses);
     guidance(&turns);
+    // Last, because it needs the most memory.
+    learning::<27>();
 
     debug::exit(EXIT_SUCCESS);
     loop {
@@ -154,6 +157,36 @@ fn navigation<const N: usize>() {
         navigator.receive(&fix, 0.1).is_some()
     });
     hprintln!("{:>7} bytes", size_of::<Navigator<f32, N>>());
+}
+
+/// The same, but it finds out by itself how noisy the sensors are.
+#[inline(never)]
+fn learning<const N: usize>() {
+    hprintln!("LearningNavigator with {} errors", N);
+    let place = Geodetic {
+        latitude: 0.58,
+        longitude: -1.95,
+        height: 340.0,
+    };
+    let start = NavigationState {
+        position: place.to_ecef(),
+        velocity: Vector3::zeros(),
+        orientation: place.level(),
+        sensor: SensorErrors::none(),
+    };
+    let mut navigator = LearningNavigator::<f32, N>::new(start, &Uncertainty::default());
+    let reading = Imu::from_dps_and_g([10.0, -5.0, 20.0], [0.1, 0.2, 1.0]);
+    let fix = Fix::new(place.to_ecef(), Vector3::zeros(), 1.5, 3.0, 0.1);
+    for _ in 0..300 {
+        navigator.step(&reading, Elapsed::seconds(0.001));
+    }
+    cost("step", |_| {
+        navigator.step(&reading, Elapsed::seconds(0.001)).is_some()
+    });
+    cost("receive, 0.1 s late", |_| {
+        navigator.receive(&fix, 0.1).is_some()
+    });
+    hprintln!("{:>7} bytes", size_of::<LearningNavigator<f32, N>>());
 }
 
 /// Finding the first orientation, while it speeds up and brakes.

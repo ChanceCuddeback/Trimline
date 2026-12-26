@@ -98,15 +98,17 @@
 mod alignment;
 mod earth;
 mod increment;
+mod learning;
 mod state;
 
 pub use alignment::{Aligned, Aligner, Compass};
 pub use earth::{EARTH_RATE, Geodetic, gravity};
 pub use increment::{Increment, Integrator};
+pub use learning::{LearningNavigator, LearningState, source};
 use nalgebra::{Matrix3, SMatrix, SVector, Vector3, Vector6};
 use skeg::{
     Controller, Elapsed,
-    kalman::{Estimate, Offset, Prediction, RootEstimate, Verdict},
+    kalman::{Estimate, Offset, Prediction, RootEstimate, Step, Verdict},
     manifold::Manifold,
     real::{Real, all_finite, real},
 };
@@ -141,6 +143,21 @@ impl<T: Real> Default for Noise<T> {
             accel: real(0.3),
             gyro_drift: real(0.000_02),
             accel_drift: real(0.001),
+        }
+    }
+}
+
+impl<T: Real> Noise<T> {
+    /// Ten times the [default](Self::default) for both sensors: 0.05 rad/s/√Hz and 3 m/s²/√Hz. The drifts are the same.
+    ///
+    /// A first guess for a [`LearningNavigator`], which finds the right one. It is better to begin with too much.
+    #[must_use]
+    pub fn cautious() -> Self {
+        let usual = Self::default();
+        Self {
+            gyro: usual.gyro * real(10.0),
+            accel: usual.accel * real(10.0),
+            ..usual
         }
     }
 }
@@ -424,8 +441,24 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
         }
     }
 
-    /// Brings the filter to the time of the last reading.
-    fn advance(&mut self) {
+    /// Adds a reading, and says whether it is time for a large step. `None` if it makes no sense.
+    fn feel(&mut self, reading: &Imu<T>, time: Elapsed<T>) -> Option<bool> {
+        if !(all_finite(&reading.gyro) && all_finite(&reading.accel) && time.is_valid()) {
+            return None;
+        }
+        let seconds = time.since_last;
+        let corrected = self.estimate().mean.sensor.correct(reading);
+        let state = &mut self.state;
+        state.rate = corrected.gyro;
+        state.recent.add(&corrected, seconds);
+        state.raw.gyro += reading.gyro * seconds;
+        state.raw.accel += reading.accel * seconds;
+        // Rounding must not make it wait for one more reading.
+        Some(state.recent.sum().seconds > self.interval * real(0.999))
+    }
+
+    /// Brings the filter to the time of the last reading, and tells how it got there.
+    fn advance(&mut self) -> Step<T, N, NavigationState<T>> {
         let state = &mut self.state;
         let zero = Vector3::zeros();
         let raw = Imu {
@@ -444,6 +477,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
         let here = Self::remember(state);
         // There is room, because the oldest one is gone.
         let _ = state.past.push(here);
+        step
     }
 
     /// What to remember of the present.
@@ -549,6 +583,18 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
     ///
     /// The verdict tells how well it fitted. `None` if it is older than what the filter remembers, or if a number makes no sense. Nothing changes then.
     pub fn receive(&mut self, fix: &Fix<T>, age: T) -> Option<Verdict<T>> {
+        let expected = self.expect(fix, age)?;
+        let mut noise = SMatrix::<T, 6, 6>::zeros();
+        for (i, sigma) in [fix.position_sigma, fix.velocity_sigma].iter().enumerate() {
+            noise
+                .fixed_view_mut::<3, 3>(3 * i, 3 * i)
+                .copy_from(&expected.along(sigma));
+        }
+        Some(self.correct(expected.residual, expected.jacobian, noise))
+    }
+
+    /// Compares a fix with what the filter knows. `None` if it is too old or makes no sense.
+    fn expect(&self, fix: &Fix<T>, age: T) -> Option<Expected<T, N>> {
         if !is_valid_fix(fix, age) {
             return None;
         }
@@ -577,15 +623,11 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
         let mut rows = jacobian.fixed_view_mut::<3, 3>(3, GYRO_OFFSET);
         rows += by_rate;
 
-        let level = Geodetic::from_ecef(&then.position).level::<T>().matrix();
-        let mut noise = SMatrix::<T, 6, 6>::zeros();
-        for (i, sigma) in [fix.position_sigma, fix.velocity_sigma].iter().enumerate() {
-            let squares = Matrix3::from_diagonal(&sigma.component_mul(sigma));
-            noise
-                .fixed_view_mut::<3, 3>(3 * i, 3 * i)
-                .copy_from(&(level * squares * level.transpose()));
-        }
-        Some(self.correct(residual, jacobian, noise))
+        Some(Expected {
+            residual,
+            jacobian,
+            level: Geodetic::from_ecef(&then.position).level::<T>().matrix(),
+        })
     }
 
     /// Uses a direction that is known, such as that of the Earth's magnetic field from a compass. `seen` is along the axes of the body and `known` along those of the Earth. Both have the length
@@ -613,19 +655,25 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
         jacobian: SMatrix<T, M, N>,
         noise: SMatrix<T, M, M>,
     ) -> Verdict<T> {
-        let before = self.estimate().mean;
         let correction = Prediction::from_root(&self.state.known)
             .with_gate(self.gate)
             .correct(residual, jacobian, noise, &mut Offset::default());
         let verdict = correction.fused().verdict;
-        if !(verdict.accepted && correction.fused().estimate.mean.is_finite()) {
-            return Verdict {
-                accepted: false,
-                ..verdict
-            };
+        let accepted = verdict.accepted && self.adopt(correction.known());
+        Verdict {
+            accepted,
+            ..verdict
         }
+    }
+
+    /// Goes on from a better estimate of the same moment. `false` if that makes no sense.
+    fn adopt(&mut self, known: RootEstimate<T, N, NavigationState<T>>) -> bool {
+        if !known.estimate().mean.is_finite() {
+            return false;
+        }
+        let before = self.estimate().mean;
         // What it remembers was wrong in the same way.
-        let step: SVector<T, N> = correction.fused().estimate.mean.minus(&before);
+        let step: SVector<T, N> = known.estimate().mean.minus(&before);
         for i in 0..self.state.past.len() {
             let change = self.seen_from(&self.state.past[i]) * step;
             let part = |row: usize| change.fixed_rows::<3>(row).into_owned();
@@ -635,8 +683,26 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             past.orientation = past.orientation * Rotation::exp(&part(6));
             past.rate -= before.sensor.gyro_matrix * step.fixed_rows::<3>(GYRO_OFFSET);
         }
-        self.state.known = correction.known();
-        verdict
+        self.state.known = known;
+        true
+    }
+}
+
+/// How far a fix is from what the filter predicts.
+struct Expected<T, const N: usize> {
+    /// Position and velocity along the axes of the Earth.
+    residual: Vector6<T>,
+    /// How that changes with the state.
+    jacobian: SMatrix<T, 6, N>,
+    /// From the axes of a map to those of the Earth.
+    level: Matrix3<T>,
+}
+
+impl<T: Real, const N: usize> Expected<T, N> {
+    /// The covariance along the axes of the Earth, from standard deviations along those of a map.
+    fn along(&self, sigma: &Vector3<T>) -> Matrix3<T> {
+        let squares = Matrix3::from_diagonal(&sigma.component_mul(sigma));
+        self.level * squares * self.level.transpose()
     }
 }
 
@@ -650,18 +716,7 @@ impl<T: Real, const N: usize, const K: usize> Controller for Navigator<T, N, K> 
     ///
     /// `None` if a number or the time makes no sense. Then nothing changes, and the time to the next reading counts from the last one that was used.
     fn step(&mut self, reading: &Imu<T>, time: Elapsed<T>) -> Option<Whereabouts<T>> {
-        if !(all_finite(&reading.gyro) && all_finite(&reading.accel) && time.is_valid()) {
-            return None;
-        }
-        let seconds = time.since_last;
-        let corrected = self.estimate().mean.sensor.correct(reading);
-        let state = &mut self.state;
-        state.rate = corrected.gyro;
-        state.recent.add(&corrected, seconds);
-        state.raw.gyro += reading.gyro * seconds;
-        state.raw.accel += reading.accel * seconds;
-        // Rounding must not make it wait for one more reading.
-        if state.recent.sum().seconds > self.interval * real(0.999) {
+        if self.feel(reading, time)? {
             self.advance();
         }
         Some(self.now())
@@ -675,7 +730,6 @@ impl<T: Real, const N: usize, const K: usize> Controller for Navigator<T, N, K> 
         self.state = state;
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

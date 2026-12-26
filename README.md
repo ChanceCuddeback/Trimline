@@ -29,7 +29,7 @@ It belongs to a family of libraries:
 # There is no version yet, so this is the latest one.
 trimline = { git = "https://github.com/ChanceCuddeback/Trimline" }
 # Filters and controllers for any system. It is also in Trimline, as `trimline::skeg`.
-skeg = { git = "https://github.com/ChanceCuddeback/Skeg", rev = "8c535e1b6752038e348a633656eb6875377916c4" }
+skeg = { git = "https://github.com/ChanceCuddeback/Skeg", rev = "4fd4e876c17fd10fbe976fd2ae9b0a8766975402" }
 # To run it on hardware. You import it as `surf`.
 crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "8eda9dc63ff7c96d585bb2624e3b5182d7c828e3" }
 ```

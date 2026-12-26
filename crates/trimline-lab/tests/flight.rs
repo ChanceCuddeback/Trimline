@@ -4,7 +4,8 @@ use std::path::Path;
 
 use trimline_lab::{
     lineup::{
-        ALIGNED, CHEAP, DATASHEET, FIFTEEN, OUTAGE, PRECISE, RECEIVER, TWENTY_SEVEN, UNFILTERED,
+        ALIGNED, CHEAP, DATASHEET, FIFTEEN, LEARNING, LEARNING_FIFTEEN, OUTAGE, PRECISE, RECEIVER,
+        TOO_CAREFUL_LEARNING, TOO_SURE_LEARNING, TWENTY_SEVEN, UNFILTERED,
     },
     receiver::Receiver,
     recording::{Error, Recording},
@@ -94,4 +95,27 @@ fn the_figures_tell_good_from_bad() {
     // In a fast flight like this one, the filter of the accelerometer matters.
     let sharp = score(&flight, &PRECISE, &UNFILTERED);
     assert!(sharp.velocity_rms < 0.8 * honest.velocity_rms);
+}
+
+#[test]
+fn it_learns_the_noise_of_a_real_drone() {
+    let flight = flight();
+    let precise = score(&flight, &PRECISE, &LEARNING);
+    assert!(precise.cep < 0.035 && precise.cep95 < 0.15 && precise.velocity_rms < 0.4);
+    assert!(precise.tilt_rms < 3.0 && precise.heading_rms < 7.0);
+    score(&flight, &PRECISE, &LEARNING_FIFTEEN);
+    let drift = score(&flight, &OUTAGE, &LEARNING);
+    assert!(drift.cep < 5.0 && drift.velocity_rms < 3.0);
+    for wrong in [TOO_SURE_LEARNING, TOO_CAREFUL_LEARNING] {
+        // The first guess hardly matters.
+        let score = score(&flight, &PRECISE, &wrong);
+        assert!(score.cep < 1.3 * precise.cep, "{}", wrong.name);
+    }
+    // It knows that the errors of a cheap receiver last, unlike the others.
+    let cheap = score(&flight, &CHEAP, &LEARNING);
+    let fixed = score(&flight, &CHEAP, &TWENTY_SEVEN);
+    assert!(cheap.claimed.z < 3.0 && fixed.claimed.z > 10.0);
+    for claimed in [precise.claimed, drift.claimed] {
+        assert!(claimed.iter().all(|x| (0.1..6.0).contains(x)), "{claimed}");
+    }
 }

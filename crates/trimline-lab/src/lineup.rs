@@ -1,10 +1,13 @@
 //! What gets judged, and under which conditions. The report and the tests use the same.
 
-use trimline::navigation::{Navigator, Noise};
+use trimline::navigation::{LearningNavigator, Navigator, Noise};
 
 use crate::{
     receiver::Receiver,
-    trial::{Candidate, FromNothing, Outages, ReceiverOnly, Scenario, Unfiltered},
+    trial::{
+        Begin, Candidate, Estimator, FromNothing, Misled, Outages, ReceiverOnly, Scenario,
+        Unfiltered,
+    },
 };
 
 /// Satellites all the time, and a cheap receiver.
@@ -114,8 +117,78 @@ pub const UNFILTERED: Candidate = Candidate {
     },
 };
 
+/// Finds out the noise by itself.
+pub const LEARNING: Candidate = Candidate {
+    name: "27, learns the noise",
+    start: |begin| {
+        Box::new(LearningNavigator::<f32, 27>::new(
+            begin.state,
+            &begin.uncertainty,
+        ))
+    },
+};
+
+/// The same for a small chip.
+pub const LEARNING_FIFTEEN: Candidate = Candidate {
+    name: "15, learns the noise",
+    start: |begin| {
+        Box::new(LearningNavigator::<f32, 15>::new(
+            begin.state,
+            &begin.uncertainty,
+        ))
+    },
+};
+
+/// Everything is wrong by this factor: the noise of the motion sensor, and what the receiver claims.
+fn fixed(begin: &Begin, wrong: f32) -> Box<dyn Estimator> {
+    let usual = Noise::default();
+    let noise = Noise {
+        gyro: usual.gyro * wrong,
+        accel: usual.accel * wrong,
+        ..usual
+    };
+    let navigator = Navigator::<f32, 27>::new(noise, begin.state, &begin.uncertainty);
+    Box::new(Misled(navigator, wrong))
+}
+
+/// The same, but it learns.
+fn learning(begin: &Begin, wrong: f32) -> Box<dyn Estimator> {
+    let cautious = Noise::cautious();
+    let guess = Noise {
+        gyro: cautious.gyro * wrong,
+        accel: cautious.accel * wrong,
+        ..cautious
+    };
+    let navigator = LearningNavigator::<f32, 27>::new(begin.state, &begin.uncertainty);
+    Box::new(Misled(navigator.with_noise(guess), wrong))
+}
+
+/// Someone stated a tenth of the noise that there is.
+pub const TOO_SURE: Candidate = Candidate {
+    name: "27, told a tenth of the noise",
+    start: |begin| fixed(begin, 0.1),
+};
+
+/// The same, but it learns.
+pub const TOO_SURE_LEARNING: Candidate = Candidate {
+    name: "27, told a tenth, learns",
+    start: |begin| learning(begin, 0.1),
+};
+
+/// Someone stated ten times the noise that there is.
+pub const TOO_CAREFUL: Candidate = Candidate {
+    name: "27, told ten times the noise",
+    start: |begin| fixed(begin, 10.0),
+};
+
+/// The same, but it learns.
+pub const TOO_CAREFUL_LEARNING: Candidate = Candidate {
+    name: "27, told ten times, learns",
+    start: |begin| learning(begin, 10.0),
+};
+
 /// All of them. [`TWENTY_SEVEN`] is what the others are compared with.
-pub const CANDIDATES: [Candidate; 7] = [
+pub const CANDIDATES: [Candidate; 13] = [
     RECEIVER,
     FIFTEEN,
     TWENTY_ONE,
@@ -123,4 +196,10 @@ pub const CANDIDATES: [Candidate; 7] = [
     ALIGNED,
     DATASHEET,
     UNFILTERED,
+    LEARNING_FIFTEEN,
+    LEARNING,
+    TOO_SURE,
+    TOO_SURE_LEARNING,
+    TOO_CAREFUL,
+    TOO_CAREFUL_LEARNING,
 ];

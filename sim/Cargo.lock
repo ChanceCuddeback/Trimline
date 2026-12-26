@@ -178,7 +178,7 @@ dependencies = [
 [[package]]
 name = "crabsurf"
 version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Surf?rev=e15a06190c7cb5774f375247ad4421b54237cdeb#e15a06190c7cb5774f375247ad4421b54237cdeb"
+source = "git+https://github.com/ChanceCuddeback/Surf?rev=2cab07a1256fd3a77842b608052c98fb038997f3#2cab07a1256fd3a77842b608052c98fb038997f3"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -189,7 +189,7 @@ dependencies = [
  "num-traits",
  "postcard",
  "postcard-schema",
- "skeg 0.1.1 (git+https://github.com/ChanceCuddeback/Skeg?rev=4fd4e876c17fd10fbe976fd2ae9b0a8766975402)",
+ "skeg",
  "socket2",
  "thiserror",
 ]
@@ -1132,15 +1132,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "skeg"
-version = "0.1.1"
-source = "git+https://github.com/ChanceCuddeback/Skeg?rev=4fd4e876c17fd10fbe976fd2ae9b0a8766975402#4fd4e876c17fd10fbe976fd2ae9b0a8766975402"
-dependencies = [
- "num-traits",
- "thiserror",
-]
-
-[[package]]
 name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1304,7 +1295,7 @@ dependencies = [
  "heapless",
  "nalgebra",
  "num-traits",
- "skeg 0.1.1 (git+https://github.com/ChanceCuddeback/Skeg?rev=260537724bc3299ebd10c0c558177bdb265a42c8)",
+ "skeg",
  "thiserror",
 ]
 
@@ -1313,7 +1304,7 @@ name = "trimline-lab"
 version = "0.1.0"
 dependencies = [
  "nalgebra",
- "skeg 0.1.1 (git+https://github.com/ChanceCuddeback/Skeg?rev=260537724bc3299ebd10c0c558177bdb265a42c8)",
+ "skeg",
  "thiserror",
  "trimline",
 ]

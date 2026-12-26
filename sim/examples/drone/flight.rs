@@ -1,6 +1,6 @@
 //! A drone flies a course, and only knows what its own sensors tell.
 //!
-//! The left column of every loop is what would run on the drone. The rest is the world.
+//! `Autopilot` is what would run on the drone. It never sees anything but readings, fixes and the compass. The rest is the world.
 
 use trimline_lab::{
     Random,
@@ -209,6 +209,24 @@ struct Surroundings {
 }
 
 impl Surroundings {
+    fn new(seed: u64) -> Self {
+        Self {
+            rotors: Rotors::ring(0.13, 0.785, 0.015, [0.05, 5.0]),
+            propeller: Propeller {
+                lift: 1.5e-6,
+                lag: 0.03,
+            },
+            speeds: SVector::zeros(),
+            drag: Drag {
+                across: 0.25,
+                along: 0.0,
+            },
+            gust: Vector3::zeros(),
+            random: Random::new(seed + 1000),
+        }
+    }
+
+    /// Pushes the drone for the next step, with what the motors, the propellers and the air do.
     fn push(
         &mut self,
         world: &mut Simulation,
@@ -286,22 +304,7 @@ pub fn run(conditions: &Conditions) -> (Vec<Sight>, Landing) {
     let mut receiver: Running = conditions.receiver.start(&mut random);
 
     let inertia = Matrix3::from_diagonal(&Vector3::new(0.0045, 0.005, 0.008));
-    let drag = Drag {
-        across: 0.25,
-        along: 0.0,
-    };
-    let rotors = Rotors::<f64, 4>::ring(0.13, 0.785, 0.015, [0.05, 5.0]);
-    let mut surroundings = Surroundings {
-        rotors,
-        propeller: Propeller {
-            lift: 1.5e-6,
-            lag: 0.03,
-        },
-        speeds: SVector::zeros(),
-        drag,
-        gust: Vector3::zeros(),
-        random: Random::new(conditions.seed + 1000),
-    };
+    let mut surroundings = Surroundings::new(conditions.seed);
     let mut autopilot = Autopilot::new(
         &Rotors::ring(0.13, 0.785, 0.015, [0.05, 5.0]),
         inertia.map(|x| x as f32),

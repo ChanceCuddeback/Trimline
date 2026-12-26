@@ -156,9 +156,7 @@ fn it_learns_the_offset_while_it_lies_still() {
     }
     let seen = seen.unwrap();
     let off = world.bias - seen.bias;
-    assert!(off.xy().norm() < 0.003, "{off}");
-    // Nothing shows the offset around the vertical axis, and it says so.
-    assert!(seen.covariance[(5, 5)].sqrt() > 0.05);
+    assert!(off.norm() < 0.003, "{off}");
 }
 
 #[test]
@@ -170,6 +168,7 @@ fn what_nobody_can_see_gets_less_certain_as_the_noise_figures_say() {
     let noise = Noise {
         gyro,
         drift,
+        rest: f64::INFINITY,
         ..Noise::default()
     };
     let mut filter = AttitudeFilter::new(noise).with_bias(Vector3::zeros(), offset);
@@ -226,7 +225,7 @@ fn after_a_gap_it_finds_up_again_and_admits_that_the_yaw_is_lost() {
         let seen = if unknown {
             filter.step_after_gap(&turned)
         } else {
-            filter.step(&turned, Elapsed::seconds(0.3))
+            filter.step(&turned, Elapsed::seconds(1.1))
         }
         .unwrap();
         assert!((seen.up() - Vector3::y()).norm() < 1e-9);
@@ -280,14 +279,19 @@ fn a_missing_acceleration_does_not_hide_that_it_moves() {
         step(&still);
     }
     assert!(step(&still).micros > 4_000_000);
+    // One is left out of the average. If all are missing, nobody knows whether it is still.
     let accel = Vector3::new(f64::NAN, 0.0, GRAVITY);
-    let rest = step(&Imu { accel, ..still });
-    assert!(rest.micros == 0 && rest.mean.accel == still.accel);
-    // Somebody shakes it.
+    assert!(step(&Imu { accel, ..still }).micros > 4_000_000);
+    for _ in 0..40 {
+        step(&Imu { accel, ..still });
+    }
+    assert_eq!(step(&still).micros, 0);
+    // Somebody moves it back and forth.
     for i in 0..1000 {
-        let push = Vector3::x() * if i % 2 == 0 { 1.0 } else { -1.0 };
+        let push = Vector3::x() * if (i / 100) % 2 == 0 { 1.0 } else { -1.0 };
         let accel = still.accel + push;
-        assert!(step(&Imu { accel, ..still }).micros < 10_000);
+        let rest = step(&Imu { accel, ..still });
+        assert!(rest.micros <= 700_000, "{}", rest.micros);
     }
 }
 

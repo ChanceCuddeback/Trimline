@@ -13,8 +13,8 @@ use cortex_m_semihosting::{
 use trimline::{
     Heading, Manifold, PlanarPose, Pose, Rotation,
     attitude::{AttitudeFilter, Noise},
-    body::{Body, Motion, Wrench},
-    guidance::{LineFollower, Pace, Path, PathFollower},
+    body::{Body, BodyState, Wrench},
+    guidance::{LegFollower, Pace, Path, PathFollower},
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
     pointing::{Pointing, Slew, Target, Tracking, aim},
@@ -160,8 +160,8 @@ fn guidance(places: &[Vector3<f32>; 64]) {
     cost("PathFollower::step, 3 parts", |i| {
         follower.step(&near[i], time)
     });
-    let mut follower = LineFollower::new(origin, places[63], pace);
-    cost("LineFollower::step", |i| {
+    let mut follower = LegFollower::new(origin, places[63], pace);
+    cost("LegFollower::step", |i| {
         follower.step(&ends[i].position, time)
     });
 }
@@ -169,7 +169,7 @@ fn guidance(places: &[Vector3<f32>; 64]) {
 /// Rigid bodies, and the control of how they are turned.
 fn bodies(turns: &[Vector3<f32>; 64], poses: &[Pose<f32>; 64]) {
     let inertia = Matrix3::new(0.03, 0.001, 0.0, 0.001, 0.02, 0.002, 0.0, 0.002, 0.045);
-    let motions: [Motion<f32>; 64] = core::array::from_fn(|i| Motion {
+    let motions: [BodyState<f32>; 64] = core::array::from_fn(|i| BodyState {
         pose: poses[i],
         velocity: turns[63 - i],
         rate: turns[i],

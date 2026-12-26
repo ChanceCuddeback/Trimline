@@ -51,7 +51,7 @@ Counted in the same way.
 | `Path::dubins` | 6740 |
 | `Path::closest`, 3 parts, from anywhere | 1607 |
 | `PathFollower::step`, 3 parts, near the path | 963 |
-| `LineFollower::step` | 233 |
+| `LegFollower::step` | 233 |
 
 Trajectories are in 3D. A longer path costs much more only for the first step of a follower, because later it looks just around where it was. The planners need a heap and are not
 measured here.

@@ -5,13 +5,13 @@
 //!
 //! ```
 //! use trimline::{Pose, Rotation, nalgebra::{Matrix3, Vector3}};
-//! use trimline::body::{Body, Motion, Wrench};
+//! use trimline::body::{Body, BodyState, Wrench};
 //! use trimline::pointing::{Pointing, Slew, Target, Tracking, aim};
 //!
 //! // A satellite of 10 kg with a camera that looks along its x axis.
 //! let inertia = Matrix3::from_diagonal(&Vector3::new(0.1_f32, 0.12, 0.08));
 //! let satellite = Body::new(10.0, inertia);
-//! let mut motion = Motion::at_rest(Pose::identity());
+//! let mut motion = BodyState::at_rest(Pose::identity());
 //!
 //! // It should look at something straight up. The way there takes 0.5 rad/s and 0.2 rad/s² at most.
 //! let there = aim(&motion.pose.rotation, &Vector3::x(), &Vector3::z()).expect("two directions");

@@ -6,6 +6,7 @@ use trimline_sim::{
     Error, Errors, ImuErrors, RealImu, Simulation,
     trimline::{
         Manifold, Pose, Rotation,
+        body::Wrench,
         imu::{GRAVITY, Imu},
         nalgebra::Vector3,
     },
@@ -71,7 +72,7 @@ fn a_thrown_brick_flies_a_parabola_and_goes_on_turning() {
 }
 
 #[test]
-fn a_push_is_along_the_axes_of_the_world() {
+fn a_push_is_along_the_axes_of_the_body() {
     let mut world = world();
     let brick = world.body("brick").unwrap();
     let turned = Rotation::exp(&(Vector3::x() * TAU / 4.0));
@@ -79,11 +80,12 @@ fn a_push_is_along_the_axes_of_the_world() {
     let start = Pose::new(zero, turned);
     world.place(brick, &start, &zero, &zero).unwrap();
     // Carries the brick, and turns it about the vertical axis, which is its y axis now.
-    let torque = Vector3::z() * 0.1;
     world.push(
         brick,
-        &(Vector3::z() * 2.0 * GRAVITY + Vector3::x()),
-        &torque,
+        &Wrench {
+            force: Vector3::y() * 2.0 * GRAVITY + Vector3::x(),
+            torque: Vector3::y() * 0.1,
+        },
     );
     world.run_until(0.5);
     assert!((world.velocity(brick) - Vector3::x() * 0.25).norm() < 1e-9);
@@ -111,8 +113,15 @@ fn a_motion_sensor_feels_what_pushes_it() {
 
     // Something carries it, so it feels that, as if the table pushed.
     world.place(brick, &start, &zero, &zero).unwrap();
-    world.push(brick, &(Vector3::z() * 2.0 * GRAVITY), &zero);
     let up = turned.inverse().act(&Vector3::z());
+    let force = up * 2.0 * GRAVITY;
+    world.push(
+        brick,
+        &Wrench {
+            force,
+            torque: zero,
+        },
+    );
     assert!((world.imu(sensor).accel - up * GRAVITY).norm() < 1e-9);
 }
 
@@ -269,7 +278,13 @@ fn it_says_when_it_breaks_down() {
         Err(Error::BrokeDown { time: 0.0 })
     ));
     assert!(world.try_step().is_ok());
-    world.push(brick, &nan, &zero);
+    world.push(
+        brick,
+        &Wrench {
+            force: nan,
+            torque: zero,
+        },
+    );
     assert!(world.try_step().is_err());
 
     let mut world = self::world();

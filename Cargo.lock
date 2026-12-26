@@ -363,6 +363,7 @@ dependencies = [
  "postcard-schema",
  "serde",
  "skeg",
+ "thiserror",
 ]
 
 [[package]]

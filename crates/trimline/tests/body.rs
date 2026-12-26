@@ -8,7 +8,7 @@ use common::Rng;
 use skeg::optimize::{Number, Slope};
 use trimline::{
     Manifold, Pose, Rotation,
-    body::{Body, Motion, Wrench},
+    body::{Body, BodyState, Wrench},
     nalgebra::{Matrix3, SMatrix, SVector, Vector3},
 };
 
@@ -26,33 +26,33 @@ fn skewed() -> Matrix3<f64> {
     (inertia + inertia.transpose()) / 2.0
 }
 
-fn turning(rate: Vector3<f64>) -> Motion<f64> {
+fn turning(rate: Vector3<f64>) -> BodyState<f64> {
     let rotation = Rotation::exp(&Vector3::new(0.5, 1.1, -0.8));
-    Motion {
+    BodyState {
         rate,
-        ..Motion::at_rest(Pose::new(Vector3::zeros(), rotation))
+        ..BodyState::at_rest(Pose::new(Vector3::zeros(), rotation))
     }
 }
 
 fn run(
     body: &Body<f64>,
-    mut motion: Motion<f64>,
+    mut motion: BodyState<f64>,
     seconds: f64,
     steps: u32,
-    wrench: impl Fn(&Motion<f64>) -> Wrench<f64>,
-) -> Motion<f64> {
+    wrench: impl Fn(&BodyState<f64>) -> Wrench<f64>,
+) -> BodyState<f64> {
     for _ in 0..steps {
         motion = body.step(&motion, seconds / f64::from(steps), &wrench);
     }
     motion
 }
 
-fn free(_: &Motion<f64>) -> Wrench<f64> {
+fn free(_: &BodyState<f64>) -> Wrench<f64> {
     Wrench::none()
 }
 
 /// Energy of the turn, and the angular momentum along the axes of the world.
-fn kept(inertia: &Matrix3<f64>, motion: &Motion<f64>) -> (f64, Vector3<f64>) {
+fn kept(inertia: &Matrix3<f64>, motion: &BodyState<f64>) -> (f64, Vector3<f64>) {
     let momentum = inertia * motion.rate;
     (
         motion.rate.dot(&momentum) / 2.0,
@@ -73,7 +73,7 @@ fn without_torque_energy_and_momentum_stay() {
 }
 
 /// A body with two equal inertias turns evenly about its momentum, and evenly about its own axis.
-fn top(start: &Motion<f64>, across: f64, along: f64, t: f64) -> Rotation<f64> {
+fn top(start: &BodyState<f64>, across: f64, along: f64, t: f64) -> Rotation<f64> {
     let inertia = Matrix3::from_diagonal(&Vector3::new(across, across, along));
     let (_, momentum) = kept(&inertia, start);
     let own = Vector3::z() * ((1.0 - along / across) * start.rate[2] * t);
@@ -119,7 +119,7 @@ fn it_converges_with_the_fourth_order() {
 
     // Everything at once, with a wrench that depends on all of the motion.
     let body = Body::new(2.0, skewed()).with_gravity(Vector3::new(0.1, 0.2, -9.81));
-    let start = Motion {
+    let start = BodyState {
         velocity: Vector3::new(1.0, -2.0, 0.5),
         ..turning(Vector3::new(1.0, 2.0, -1.5))
     };
@@ -132,7 +132,7 @@ fn it_converges_with_the_fourth_order() {
 }
 
 /// A made-up force and torque that depend on everything.
-fn windy<S: skeg::real::Real, T: Number<S>>(motion: &Motion<T>) -> Wrench<T> {
+fn windy<S: skeg::real::Real, T: Number<S>>(motion: &BodyState<T>) -> Wrench<T> {
     let back = motion.pose.rotation.inverse();
     let (drag, spring) = (
         back.act(&motion.velocity.map(|v| v * T::constant(-0.5))),
@@ -157,7 +157,7 @@ fn it_agrees_with_the_plain_equations() {
         force: Vector3::new(3.0, -1.0, 15.0),
         torque: Vector3::new(0.05, -0.1, 0.02),
     };
-    let start = Motion {
+    let start = BodyState {
         velocity: Vector3::new(1.0, -2.0, 0.5),
         ..turning(Vector3::new(1.0, 2.0, -1.5))
     };
@@ -258,7 +258,7 @@ fn a_body_flips_around_its_middle_axis_only() {
 fn a_thrown_body_flies_a_parabola_while_it_tumbles() {
     let gravity = Vector3::new(0.0, 0.0, -9.81);
     let velocity = Vector3::new(3.0, -1.0, 8.0);
-    let start = Motion {
+    let start = BodyState {
         velocity,
         ..turning(Vector3::new(1.0, 5.0, -2.0))
     };
@@ -309,9 +309,9 @@ fn a_constant_torque_about_a_main_axis_speeds_it_up_evenly() {
 fn an_f32_is_good_enough_for_a_chip() {
     let inertia = Matrix3::from_diagonal(&Vector3::new(0.5_f32, 0.5, 0.1));
     let start = turning(Vector3::new(0.4, 0.3, 3.0));
-    let mut motion = Motion::<f32> {
+    let mut motion = BodyState::<f32> {
         rate: start.rate.cast(),
-        ..Motion::at_rest(Pose::new(
+        ..BodyState::at_rest(Pose::new(
             Vector3::zeros(),
             Rotation::exp(&start.pose.rotation.log().cast()),
         ))
@@ -329,7 +329,7 @@ fn an_f32_is_good_enough_for_a_chip() {
 /// The state as a vector, as a planner needs it, and a wrench. For any number.
 fn next<T: Number<f64>>(x: &SVector<T, 18>) -> [Vector3<T>; 4] {
     let part = |i| x.fixed_rows::<3>(i).into_owned();
-    let motion = Motion {
+    let motion = BodyState {
         pose: Pose::new(part(0), Rotation::exp(&part(3))),
         velocity: part(6),
         rate: part(9),

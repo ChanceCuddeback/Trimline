@@ -28,37 +28,47 @@
 //! - **North.** Gravity says nothing about it. [`Attitude::yaw`] starts at 0 and drifts, and
 //!   [`Attitude::yaw_sigma`] says how far. Only a compass or a camera could help, see
 //!   [`Direction`].
-//! - **The gyroscope's error around the vertical axis,** for the same reason. It shows once the
-//!   board lies still in another position. [`Attitude::covariance`] tells which axis is still
-//!   unknown.
+//! - **The gyroscope's error around the vertical axis while it moves.** Gravity says nothing about that either. It learns it
+//!   when the board lies still, because then the gyroscope reads nothing but its error. See [`Noise::rest`].
 //! - **Tilt while it speeds up steadily.** In a car that accelerates with 1 m/s², "up" is felt 6°
-//!   off. The filter bridges that with the gyroscope: it is off by 0.2° after 2 seconds, by 2.4°
-//!   after 10, and by all of it in the end. If the push is there from the first reading, nothing
-//!   gives it away. The same goes for a long curve.
+//!   off. The filter bridges that with the gyroscope. If it lay still for a minute before, it is off by 0.3° after 2
+//!   seconds, by 2.5° after 10, and by all of it after 20. After 5 seconds of rest, it is off by all of it after 10. It
+//!   ends when the push does. If the push is there from the first reading, nothing gives it away. The same goes for a long
+//!   curve. [`Attitude::tilt_sigma`] does not know about that.
+//! - **How a drone leans.** Propellers push along the axis of the drone, and so that is what the accelerometer feels, however
+//!   it is tilted. Only the drag of the air gives it away. Without drag, such as in a simple simulation, the filter
+//!   slowly comes to believe that the drone is level. A drone that leans for more than some seconds needs to know its
+//!   velocity, for instance from a satellite receiver or a camera. That is navigation, and not in this library yet.
 //!
 //! # How exact it is
 //!
 //! In simulations of a hand that swings the board by about 15° around each axis, with a cheap
-//! gyroscope that nobody calibrated:
+//! gyroscope that nobody calibrated, for two minutes:
 //!
 //! | Distance to the joint | Typical error of the tilt | In 95 % of all cases |
 //! |---|---|---|
 //! | 0 | 0.1° | 0.2° |
-//! | 10 cm | 0.2° | 0.3° |
-//! | 20 cm | 0.3° to 0.6° | 0.5° to 1.3° |
-//! | 35 cm | 0.4° | 0.8° |
+//! | 10 cm | 0.2° to 0.3° | 0.4° to 0.5° |
+//! | 20 cm | 0.4° to 0.5° | 0.7° to 0.9° |
+//! | 35 cm | 0.7° to 1.2° | 1.1° to 2.6° |
 //!
+//! The larger figure is for a board that is beside the joint, the smaller one for a board that hangs below it.
 //! That is if it **lies still for 5 seconds first**, because the filter learns the gyroscope's
-//! offset only then. After 1.5 seconds, 2° is typical at 20 cm, and 5° is possible. If it moves from the
-//! start, errors of 2° to 4° are normal until it lies still for the first time. [`Attitude::tilt_sigma`]
-//! says so. With an offset that you [know](AttitudeFilter::with_bias), it need not wait.
+//! offset only then. After 1.5 seconds, 1° is typical at 20 cm, and 3.5° is possible. If it moves from the
+//! start, 1° to 4° are typical until it lies still for the first time, and 10° are possible at 35 cm.
+//! [`Attitude::tilt_sigma`] says so, and is careful: usually the error is less than half of it. With an offset that you
+//! [know](AttitudeFilter::with_bias), it need not wait.
+//!
+//! Vibration of up to 5 m/s² at 100 Hz makes no difference if the sensor is read 500 times per second. With 10 m/s², 0.5° are
+//! typical. If the sensor is read more slowly, let its own low-pass filter take out what is faster than half of that.
 //!
 //! # What it needs
 //!
 //! - Both sensors read at the same moment, 50 times per second or more. The turning rate between
 //!   two readings is taken to change evenly.
-//! - A gyroscope that does not hit its limit. The filter cannot tell, and will be off by what
-//!   was cut away.
+//! - A gyroscope that does not hit its limit. The filter cannot tell. It is off by what
+//!   was cut away, claims otherwise, and needs about 20 seconds of rest to find up again. If your sensor reports its
+//!   limit, call [`AttitudeFilter::step_after_gap`] with the first reading after that.
 //! - A sensor whose axes are right. An accelerometer that is off by 0.1 m/s² tilts everything by
 //!   0.6°, and the filter cannot see that. Correct such errors before, see
 //!   [calibration](crate::imu#calibration).
@@ -75,7 +85,8 @@
 //!
 //! - The faster it turns, the less the accelerometer counts, see [`Noise::arm`].
 //! - The gyroscope's offset is only learned while the device is still. Otherwise the filter would
-//!   explain a swing with an offset, and that error feeds itself.
+//!   explain a swing with an offset, and that error feeds itself. If rest contradicts what it has learned for a whole
+//!   minute, it learns anew, because the offset follows the temperature.
 //! - A push lasts a while, so the accelerometer is averaged over 0.1 s before it counts, turned along with
 //!   the device. Vibration cancels out in that. It is also why the claimed uncertainty is honest and does not
 //!   depend on the sample rate. Between two of these corrections, only the gyroscope is used.
@@ -444,6 +455,7 @@ impl<T: Real> AttitudeFilter<T> {
     pub const fn reset(&mut self) {
         self.known = None;
     }
+
     /// What is known before the first reading.
     fn nothing(&self, first: &Imu<T>) -> AttitudeState<T> {
         let mut covariance = Matrix6::zeros();

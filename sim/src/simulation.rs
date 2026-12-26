@@ -3,6 +3,7 @@ use std::path::Path;
 use mujoco_rs::prelude::{MjData, MjModel, MjtJoint, MjtObjBase, MjtSensor, MjtWarning};
 use trimline::{
     Pose, Rotation,
+    body::Wrench,
     imu::Imu,
     nalgebra::{Quaternion, UnitQuaternion, Vector3},
 };
@@ -321,12 +322,15 @@ impl Simulation {
         Ok(())
     }
 
-    /// Pushes a body at its center of mass from now on, until it is called again. The force is in N and the torque in Nm,
-    /// both along the axes of the **world**.
-    pub fn push(&mut self, body: Body, force: &Vector3<f64>, torque: &Vector3<f64>) {
+    /// Pushes a body at its center of mass from now on, until it is called again.
+    ///
+    /// A [`Wrench`] is along the axes of the **body**, as it is turned now. The push does not turn along with it afterwards, so call this before
+    /// every step if it should. For a force along the axes of the world, turn it with the inverse of the rotation.
+    pub fn push(&mut self, body: Body, wrench: &Wrench<f64>) {
+        let turned = self.pose(body).rotation;
         let push = &mut self.data.xfrc_applied_mut()[body.0];
-        push[..3].copy_from_slice(force.as_slice());
-        push[3..].copy_from_slice(torque.as_slice());
+        push[..3].copy_from_slice(turned.act(&wrench.force).as_slice());
+        push[3..].copy_from_slice(turned.act(&wrench.torque).as_slice());
         self.stale = true;
     }
 

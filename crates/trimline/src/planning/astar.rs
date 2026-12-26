@@ -8,7 +8,7 @@ use skeg::{
     real::{Real, real},
 };
 
-use super::{Grid, Query, Route, Space};
+use super::{Grid, NoWay, Query, Route, Space};
 
 /// How long a step to a neighbor and a diagonal one are. The ratio is √2 up to 0.001 %, and whole numbers add up exactly.
 const STRAIGHT: u32 = 169;
@@ -37,7 +37,7 @@ const MOVES: [(isize, isize); 8] = [
 /// The result is the shortest of these ways, to within 0.001 % and 2 % of the size of a cell. A long way in any direction can be up to 8 % shorter, and between points
 /// that are only a few cells apart it can be more. So [`shorten`](super::shorten) it.
 ///
-/// [`begin`](Anytime::begin) says `false` if the start or the goal is blocked or outside. It clears a table of the size of the grid. Then each portion looks at up
+/// [`begin`](Anytime::begin) says `false` if the start or the goal is blocked or outside, and [`problem`](Self::problem) which one. It clears a table of the size of the grid. Then each portion looks at up
 /// to 32 cells, and in the end the answer is `None` if there is no way. The memory is 5 bytes per cell, and up to about 100 for each cell that it looks at.
 #[derive(Clone, Debug)]
 #[doc(alias = "Dijkstra")]
@@ -50,6 +50,7 @@ pub struct AStar<T> {
     /// What to look at next: the length over this cell, what is left of it, and the cell.
     open: BinaryHeap<Reverse<(u32, u32, usize)>>,
     search: Option<Search<T>>,
+    problem: Option<NoWay>,
 }
 
 #[derive(Clone, Debug)]
@@ -74,7 +75,14 @@ impl<T: Real> AStar<T> {
             moves: Vec::new(),
             open: BinaryHeap::new(),
             search: None,
+            problem: None,
         }
+    }
+
+    /// Why the last search found nothing. `None` if it found a way, or is not done yet.
+    #[must_use]
+    pub const fn problem(&self) -> Option<NoWay> {
+        self.problem
     }
 
     /// The map.
@@ -192,6 +200,7 @@ impl<T: Real> Controller for AStar<T> {
 impl<T: Real> Anytime for AStar<T> {
     fn begin(&mut self, input: &Self::Input, time: Elapsed<T>) -> bool {
         self.search = None;
+        self.problem = None;
         let [columns, rows] = self.grid.shape();
         let free = |point| {
             let cell = self
@@ -200,12 +209,19 @@ impl<T: Real> Anytime for AStar<T> {
                 .filter(|cell| self.grid.is_free(*cell));
             cell.map(|[column, row]| row * columns + column)
         };
-        let (Some(start), Some(goal)) = (free(&input.from), free(&input.to)) else {
-            return false;
+        let ends = if time.is_valid() {
+            let start = free(&input.from).ok_or(NoWay::StartBlocked);
+            start.and_then(|start| Ok((start, free(&input.to).ok_or(NoWay::GoalBlocked)?)))
+        } else {
+            Err(NoWay::Nonsense)
         };
-        if !time.is_valid() {
-            return false;
-        }
+        let (start, goal) = match ends {
+            Ok(ends) => ends,
+            Err(problem) => {
+                self.problem = Some(problem);
+                return false;
+            }
+        };
         self.lengths.clear();
         self.lengths.resize(columns * rows, u32::MAX);
         self.moves.resize(columns * rows, 0);
@@ -248,6 +264,7 @@ impl<T: Real> Anytime for AStar<T> {
         }
         for _ in 0..PORTION {
             let Some(Reverse((total, left, cell))) = self.open.pop() else {
+                self.problem = Some(NoWay::Unreachable);
                 return Poll::Ready(None);
             };
             let length = self.lengths[cell];

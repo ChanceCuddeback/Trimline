@@ -11,7 +11,7 @@ use skeg::{
 };
 use trimline::{
     Heading, Manifold, PlanarPose,
-    guidance::{Drive, LineFollower, Pace, Path, PathFollower},
+    guidance::{Drive, LegFollower, Pace, Path, PathError, PathFollower},
     nalgebra::{Vector2, Vector3},
 };
 
@@ -43,7 +43,7 @@ fn some_path(rng: &mut Rng) -> Path<f64, 4> {
         } else {
             3.0 * rng.uniform()
         };
-        assert!(path.push(length, curvature));
+        path.push(length, curvature).unwrap();
     }
     path
 }
@@ -95,13 +95,39 @@ fn corners_become_parts_of_circles() {
     assert!(off(&path.end(), &pose(9.0, 5.0, 0.0)) < 1e-12);
 
     // As much room as there is, and a bit less.
-    assert!(Path::<f64, 3>::through(&points, 3.0).is_some());
-    assert_eq!(Path::<f64, 3>::through(&points, 3.001), None);
+    assert!(Path::<f64, 3>::through(&points, 3.0).is_ok());
+    let no_room = |point| Err(PathError::NoRoom { point });
+    assert_eq!(Path::<f64, 3>::through(&points, 3.001), no_room(2));
+    // Only what comes after the second corner is too short.
+    let hook = [(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (8.0, 9.0)];
+    let hook = hook.map(|(x, y)| Vector2::new(x, y));
+    assert_eq!(
+        Path::<f64, 5>::through(&hook, 2.0),
+        Err(PathError::NoRoom { point: 2 })
+    );
+    assert_eq!(
+        Path::<f64, 5>::through(&hook, 5.0),
+        Err(PathError::NoRoom { point: 2 })
+    );
+    assert_eq!(
+        Path::<f64, 5>::through(&hook, 9.5),
+        Err(PathError::NoRoom { point: 1 })
+    );
     // Not enough parts, only one point, and turning around on the spot.
-    assert_eq!(Path::<f64, 2>::through(&points, 1.0), None);
-    assert_eq!(Path::<f64, 3>::through(&points[1..3], 1.0), None);
+    assert_eq!(
+        Path::<f64, 2>::through(&points, 1.0),
+        Err(PathError::TooManyParts)
+    );
+    assert_eq!(
+        Path::<f64, 3>::through(&points[1..3], 1.0),
+        Err(PathError::TooFewPoints)
+    );
+    assert_eq!(
+        Path::<f64, 3>::through(&points, f64::INFINITY),
+        Err(PathError::Nonsense)
+    );
     let back = [points[0], points[1], points[0]];
-    assert_eq!(Path::<f64, 3>::through(&back, 0.1), None);
+    assert_eq!(Path::<f64, 3>::through(&back, 0.1), no_room(1));
 }
 
 #[test]
@@ -109,14 +135,14 @@ fn a_path_takes_no_nonsense() {
     let mut path = Path::<f64, 1>::new(pose(1.0, 2.0, 0.0));
     let empty = path;
     for (length, curvature) in [(-1.0, 0.0), (f64::NAN, 0.0), (1.0, f64::NAN), (7.0, 1.0)] {
-        assert!(!path.push(length, curvature));
+        assert_eq!(path.push(length, curvature), Err(PathError::Nonsense));
     }
-    assert!(path.push(0.0, 1.0));
+    path.push(0.0, 1.0).unwrap();
     assert_eq!(path, empty);
     let nearest = path.closest(&Vector2::new(1.0, 5.0));
     assert!((nearest.distance - 3.0).abs() < 1e-15);
-    assert!(path.push(TAU, 1.0));
-    assert!(!path.push(1.0, 0.0));
+    path.push(TAU, 1.0).unwrap();
+    assert_eq!(path.push(1.0, 0.0), Err(PathError::TooManyParts));
 }
 
 /// Some way that a car can drive, with bends of radius 1: its length, and where it ends.
@@ -177,8 +203,11 @@ fn dubins_agrees_with_geometry() {
     // The same place in single precision, far away from the middle of the world.
     let here = PlanarPose::new(Vector2::new(123.4_f32, -567.8), Heading::exp(0.7));
     assert!(Path::dubins(&here, &here, 1.0).unwrap().length() < 1e-5);
-    assert_eq!(Path::dubins(&here, &here, 0.0), None);
-    assert_eq!(Path::dubins(&here, &here, f32::NAN), None);
+    assert_eq!(Path::dubins(&here, &here, 0.0), Err(PathError::Nonsense));
+    assert_eq!(
+        Path::dubins(&here, &here, f32::NAN),
+        Err(PathError::Nonsense)
+    );
 }
 
 #[test]
@@ -238,7 +267,7 @@ fn drive<const K: usize>(
 #[test]
 fn it_gets_to_a_line_from_everywhere() {
     let mut line = Path::<f64, 1>::new(pose(0.0, 0.0, 0.3));
-    assert!(line.push(200.0, 0.0));
+    line.push(200.0, 0.0).unwrap();
     let mut rng = Rng(34);
     for _ in 0..300 {
         let start = anywhere(&mut rng, 30.0);
@@ -256,7 +285,7 @@ fn it_stays_on_a_circle_without_an_error() {
     let mut rng = Rng(35);
     for side in [1.0, -1.0] {
         let mut circles = Path::<f64, 8>::new(pose(0.0, 0.0, 0.0));
-        while circles.push(TAU * 3.0, side / 3.0) {}
+        while circles.push(TAU * 3.0, side / 3.0).is_ok() {}
         for _ in 0..100 {
             let mut start = anywhere(&mut rng, 10.0);
             // Not in the middle, where all points of the circle are equally close.
@@ -279,7 +308,7 @@ fn it_stays_on_a_circle_without_an_error() {
 #[test]
 fn a_small_error_shrinks_as_the_theory_says() {
     let mut line = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
-    assert!(line.push(100.0, 0.0));
+    line.push(100.0, 0.0).unwrap();
     let mut follower = PathFollower::new(line, PACE, 2.0);
     drive(&mut follower, pose(0.0, 1e-3, 0.0), 8.0, 0.0, |at, _| {
         let s = at.position[0] / PACE.lookahead;
@@ -292,7 +321,7 @@ fn a_small_error_shrinks_as_the_theory_says() {
 #[test]
 fn the_angle_to_the_aim_shrinks_as_the_docs_say() {
     let mut circle = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
-    assert!(circle.push(TAU * 3.0, 1.0 / 3.0));
+    circle.push(TAU * 3.0, 1.0 / 3.0).unwrap();
     for (y, angle) in [(1.0, 0.0), (-2.0, 0.4), (0.5, -0.5)] {
         let mut at = pose(0.0, y, angle);
         let mut follower = PathFollower::new(circle, PACE, 100.0);
@@ -319,7 +348,7 @@ fn the_angle_to_the_aim_shrinks_as_the_docs_say() {
 #[test]
 fn a_path_goes_straight_on_before_its_start_and_after_its_end() {
     let mut bend = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
-    assert!(bend.push(FRAC_PI_2, 1.0));
+    bend.push(FRAC_PI_2, 1.0).unwrap();
     let ahead = Vector3::new(2.0, 0.0, 0.0);
     for at in [pose(-2.0, 0.0, 0.0), bend.end().plus(&ahead)] {
         let mut follower = PathFollower::new(bend, PACE, 3.0).joining(&at.position);
@@ -335,7 +364,9 @@ fn a_path_goes_straight_on_before_its_start_and_after_its_end() {
 fn it_follows_a_path_that_crosses_itself_to_its_end() {
     // An eight, with the crossing in the middle.
     let mut eight = Path::<f64, 3>::new(pose(0.0, 0.0, 0.0));
-    assert!(eight.push(PI, 1.0) && eight.push(TAU, -1.0) && eight.push(PI, 1.0));
+    eight.push(PI, 1.0).unwrap();
+    eight.push(TAU, -1.0).unwrap();
+    eight.push(PI, 1.0).unwrap();
     for delay in [0.0, 0.1] {
         let mut follower = PathFollower::new(eight, Pace { speed: 0.5, ..PACE }, 3.0);
         let (mut along, mut worst) = (0.0, 0.0_f64);
@@ -358,7 +389,7 @@ fn it_follows_a_path_that_crosses_itself_to_its_end() {
 #[test]
 fn it_goes_all_the_way_around_a_closed_path() {
     let mut circle = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
-    assert!(circle.push(TAU * 2.0, 0.5));
+    circle.push(TAU * 2.0, 0.5).unwrap();
     for (x, y) in [(0.0, 0.0), (-0.01, 0.0), (-0.3, 0.1), (0.01, -0.01)] {
         let mut follower = PathFollower::new(circle, PACE, 3.0);
         let mut way = 0.0;
@@ -383,7 +414,8 @@ fn it_stands_still_at_the_end_in_single_precision() {
         let mut path = Path::<f32, 4>::new(PlanarPose::identity());
         for _ in 0..4 {
             let length = 20.0 * rng.uniform() + 0.01;
-            assert!(path.push(length as f32, (rng.normal() / length) as f32));
+            path.push(length as f32, (rng.normal() / length) as f32)
+                .unwrap();
         }
         let beyond = path.end().plus(&Vector3::new(0.05, 0.0, 0.0));
         let mut follower = PathFollower::new(path, pace, 3.0);
@@ -397,7 +429,9 @@ fn it_stands_still_at_the_end_in_single_precision() {
 #[test]
 fn it_joins_a_path_in_the_middle_only_if_told() {
     let mut road = Path::<f64, 3>::new(pose(0.0, 0.0, 0.0));
-    assert!(road.push(10.0, 0.0) && road.push(PI, 1.0) && road.push(10.0, 0.0));
+    road.push(10.0, 0.0).unwrap();
+    road.push(PI, 1.0).unwrap();
+    road.push(10.0, 0.0).unwrap();
     let now = Elapsed::seconds(0.0);
     // On the way back, 4 m before the end.
     let at = pose(4.0, 1.9, PI);
@@ -422,7 +456,7 @@ fn it_joins_a_path_in_the_middle_only_if_told() {
 #[test]
 fn it_brakes_no_harder_than_told() {
     let mut line = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
-    assert!(line.push(5.0, 0.0));
+    line.push(5.0, 0.0).unwrap();
     let mut follower = PathFollower::new(line, PACE, 2.0);
     let mut before: Option<f64> = None;
     let end = drive(
@@ -444,7 +478,7 @@ fn it_brakes_no_harder_than_told() {
 #[test]
 fn nonsense_changes_nothing() {
     let mut path = Path::<f64, 1>::new(pose(0.0, 0.0, 0.0));
-    assert!(path.push(5.0, 0.0));
+    path.push(5.0, 0.0).unwrap();
     let mut follower = PathFollower::new(path, PACE, 2.0);
     let now = Elapsed::seconds(0.1);
     let first = follower.step(&pose(1.0, 0.1, 0.0), now).unwrap();
@@ -458,7 +492,7 @@ fn nonsense_changes_nothing() {
     other.restore(follower.state());
     assert_eq!(other.step(&pose(1.0, 0.1, 0.0), now), Some(first));
 
-    let mut line = LineFollower::new(Vector3::zeros(), Vector3::x(), PACE);
+    let mut line = LegFollower::new(Vector3::zeros(), Vector3::x(), PACE);
     assert_eq!(line.step(&Vector3::new(0.0, f64::NAN, 0.0), now), None);
     assert_eq!(line.step(&Vector3::zeros(), never), None);
 }
@@ -477,7 +511,7 @@ fn flies<T: Real + Into<f64>>(digits: f64) {
         // Some lines have no length.
         let end = if i % 10 == 0 { from } else { end };
         let way = (end - from).try_normalize(1e-9).unwrap_or_default();
-        let mut follower = LineFollower::new(to(from), to(end), pace);
+        let mut follower = LegFollower::new(to(from), to(end), pace);
         let mut at = to(rng.vector::<3>(20.0));
         let aside = |at: Vector3<T>| {
             let seen = at.map(Into::into) - from;
@@ -508,7 +542,7 @@ fn a_drone_gets_to_the_line_and_to_its_end() {
 /// The error against the formula from the docs: it shrinks by `e / √(e² + L²)` for each meter.
 #[test]
 fn a_drone_gets_closer_as_the_docs_say() {
-    let mut follower = LineFollower::new(Vector3::zeros(), Vector3::x() * 100.0, PACE);
+    let mut follower = LegFollower::new(Vector3::zeros(), Vector3::x() * 100.0, PACE);
     let (mut at, mut error) = (Vector3::new(0.0, 3.0, 4.0), 5.0_f64);
     let dt = 1e-3;
     for _ in 0..8000 {

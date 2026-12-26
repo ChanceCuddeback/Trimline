@@ -87,16 +87,50 @@ fn it_lands_with_a_cheap_receiver() {
 
 #[test]
 fn it_goes_on_without_satellites_for_a_while() {
-    for hidden in [[16.0, 21.0], [13.0, 23.0]] {
-        let run = |feels_air| {
-            fly(&Conditions {
+    let hidden = fly(&Conditions {
+        hidden: Some([16.0, 21.0]),
+        ..WINDY
+    });
+    assert!(hidden.off < 2.0 && hidden.worst < 12.0 && hidden.landed == 10);
+}
+
+/// How far they are off on the map after 10 s without satellites, in m (RMS). Without a barometer, some believe to be so much too high by then that they fly into the ground. Those do not count, because
+/// from there on, chance decides.
+fn drift(conditions: &Conditions) -> f64 {
+    let hidden = [13.0, 23.0];
+    let ends: Vec<f64> = (1..=20)
+        .filter_map(|seed| {
+            let (sights, _) = flight::run(&Conditions {
                 hidden: Some(hidden),
-                feels_air,
-                ..WINDY
-            })
-        };
-        let (with, without) = (run(true), run(false));
-        assert!(with.landed == 10 && with.off < 0.95 * without.off);
-        assert!(with.off < 7.0);
-    }
+                seed,
+                ..*conditions
+            });
+            let gap = || {
+                let [from, to] = hidden;
+                sights
+                    .iter()
+                    .filter(move |sight| (from..to).contains(&sight.time))
+            };
+            let flew = gap().all(|sight| sight.position.z > 0.15);
+            let end = gap().next_back().expect("it flew");
+            flew.then(|| (end.believed - end.position).xy().norm())
+        })
+        .collect();
+    assert!(ends.len() >= 10, "only {} stayed in the air", ends.len());
+    rms(ends.into_iter())
+}
+
+#[test]
+fn it_drifts_less_if_it_feels_the_air() {
+    let steady = Conditions {
+        gusts: 0.0,
+        ..WINDY
+    };
+    let deaf = Conditions {
+        feels_air: false,
+        ..steady
+    };
+    let (with, without) = (drift(&steady), drift(&deaf));
+    println!("{with:.2} {without:.2}");
+    assert!(with < 4.0 && with < 0.5 * without);
 }

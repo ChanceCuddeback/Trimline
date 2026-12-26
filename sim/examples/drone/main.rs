@@ -33,5 +33,9 @@ fn main() {
     let off = rms(sights.iter().map(|s| (s.position - s.wanted).norm()));
     println!("Off by {off:.2} m (RMS).");
     let [x, y, _] = landing.position.into();
-    println!("Landed {:.2} m from where it began.", x.hypot(y));
+    if landing.is_noticed && landing.speed < 0.01 && landing.lean < 0.02 {
+        println!("Landed {:.2} m from where it began.", x.hypot(y));
+    } else {
+        println!("That was no good landing: {landing:?}");
+    }
 }

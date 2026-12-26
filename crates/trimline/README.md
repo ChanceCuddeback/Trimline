@@ -39,7 +39,7 @@ Then there are modules:
 |---|---|
 | `imu` | a reading of a motion sensor, and a calibration that somebody does by hand, without tools |
 | `attitude` | which way is up, from a gyroscope and an accelerometer, and parts for filters with a compass, a sun sensor or a camera |
-| `navigation` | where something is on the Earth, from a motion sensor and a satellite receiver, with a Kalman filter of 27 errors |
+| `navigation` | where something is on the Earth, from a motion sensor and a satellite receiver, with a Kalman filter of 27 errors. It can learn by itself how far to trust each sensor (`LearningNavigator`) |
 | `body` | a rigid body: how forces and torques move something with a mass and an inertia, for simulations, planners and filters |
 | `pointing` | control of how a body is turned (`Pointing`), where one of its axes points (`aim`), and smooth large turns (`Slew`) |
 | `trajectory` | where to be at which time: straight lines with limits for speed, acceleration and jerk, and smooth ways between two motions |

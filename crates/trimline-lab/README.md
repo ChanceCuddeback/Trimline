@@ -66,7 +66,7 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 
 ## Results
 
-18 flights that nothing was tuned on, December 2026:
+18 flights that nothing was tuned on, December 2026. "Told" means that the noise of the motion sensor and the claims of the receiver are wrong by that factor.
 
 | Cheap receiver | CEP | CEP95 | RMS, map | RMS, height | Velocity | Tilt | Heading | Claims: turn, velocity, position | CEP against 27 errors |
 |---|---|---|---|---|---|---|---|---|---|
@@ -77,6 +77,12 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 | 27, aligned in flight | 1.46 m | 2.84 m | 1.70 m | 2.27 m | 0.33 m/s | 0.8° | 1.1° | 0.5, 1.7, 39 | 1.00 to 1.03 |
 | 27, noise of a datasheet | 1.46 m | 2.82 m | 1.69 m | 2.39 m | 0.69 m/s | 5.2° | 3.2° | 301, 82, 50 | 0.98 to 1.03 |
 | 27, accelerometer unfiltered | 1.46 m | 2.84 m | 1.69 m | 2.25 m | 0.28 m/s | 0.8° | 1.8° | 0.6, 1.2, 41 | 1.00 to 1.02 |
+| 15, learns the noise | 1.49 m | 2.89 m | 1.73 m | 2.27 m | 0.33 m/s | 0.9° | 1.4° | 1.1, 1.4, 0.9 | 0.98 to 1.08 |
+| **27, learns the noise** | **1.49 m** | 2.89 m | 1.73 m | 2.27 m | 0.31 m/s | 1.0° | 1.4° | 0.7, 1.4, 0.9 | 0.98 to 1.07 |
+| 27, told a tenth of the noise | 1.46 m | 2.84 m | 1.70 m | 2.25 m | 0.34 m/s | 2.4° | 3.5° | 99, 160, 4092 | 1.00 to 1.01 |
+| 27, told a tenth, learns | 1.49 m | 2.89 m | 1.73 m | 2.27 m | 0.31 m/s | 1.1° | 1.4° | 0.7, 1.5, 126 | 0.98 to 1.08 |
+| 27, told ten times the noise | 1.46 m | 2.76 m | 1.67 m | 2.16 m | 0.40 m/s | 1.1° | 2.8° | 0.0, 0.0, 0.4 | 0.98 to 1.06 |
+| 27, told ten times, learns | 1.50 m | 2.89 m | 1.73 m | 2.28 m | 0.32 m/s | 1.1° | 1.8° | 0.4, 0.9, 0.0 | 0.98 to 1.08 |
 
 | Precise receiver | CEP | CEP95 | RMS, map | RMS, height | Velocity | Tilt | Heading | Claims | CEP against 27 errors |
 |---|---|---|---|---|---|---|---|---|---|
@@ -87,6 +93,12 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 | 27, aligned in flight | 0.021 m | 0.078 m | 0.042 m | 0.038 m | 0.27 m/s | 0.9° | 1.1° | 1.0, 2.7, 3.1 | 1.00 to 1.03 |
 | 27, noise of a datasheet | 0.039 m | 0.203 m | 0.094 m | 0.145 m | 0.44 m/s | 5.4° | 3.2° | 659, 259, 55 | 1.69 to 2.14 |
 | 27, accelerometer unfiltered | 0.021 m | 0.053 m | 0.033 m | 0.036 m | 0.20 m/s | 0.8° | 1.6° | 1.1, 1.5, 2.1 | 0.89 to 1.02 |
+| 15, learns the noise | 0.021 m | 0.082 m | 0.044 m | 0.035 m | 0.29 m/s | 0.9° | 1.0° | 1.7, 2.2, 1.4 | 0.97 to 1.00 |
+| **27, learns the noise** | **0.021 m** | 0.077 m | 0.041 m | 0.035 m | 0.27 m/s | 1.2° | 1.1° | 1.4, 2.1, 1.3 | 0.96 to 0.99 |
+| 27, told a tenth of the noise | 0.021 m | 0.077 m | 0.041 m | 0.037 m | 0.27 m/s | 2.6° | 3.5° | 232, 255, 280 | 1.00 to 1.02 |
+| 27, told a tenth, learns | 0.021 m | 0.079 m | 0.042 m | 0.036 m | 0.28 m/s | 1.6° | 1.1° | 1.6, 2.3, 2.2 | 0.96 to 0.99 |
+| 27, told ten times the noise | 0.022 m | 0.084 m | 0.046 m | 0.046 m | 0.30 m/s | 0.9° | 2.2° | 0.0, 0.0, 0.0 | 1.03 to 1.08 |
+| 27, told ten times, learns | 0.021 m | 0.076 m | 0.041 m | 0.034 m | 0.27 m/s | 1.0° | 1.6° | 0.9, 1.5, 0.0 | 0.99 to 1.01 |
 
 | 5 s without satellites | CEP | CEP95 | RMS, map | RMS, height | Velocity | Tilt | Heading | Claims | CEP against 27 errors |
 |---|---|---|---|---|---|---|---|---|---|
@@ -97,6 +109,12 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 | 27, aligned in flight | 1.58 m | 6.42 m | 3.20 m | 3.21 m | 1.64 m/s | 1.3° | 1.7° | 0.5, 1.2, 1.1 | 0.88 to 1.02 |
 | 27, noise of a datasheet | 2.14 m | 9.29 m | 4.94 m | 3.21 m | 2.07 m/s | 6.7° | 7.4° | 575, 151, 151 | 1.03 to 1.49 |
 | 27, accelerometer unfiltered | 1.75 m | 5.23 m | 2.48 m | 3.52 m | 1.59 m/s | 1.0° | 2.3° | 0.6, 1.4, 1.2 | 0.82 to 1.13 |
+| 15, learns the noise | 1.11 m | 8.29 m | 3.67 m | 2.15 m | 1.45 m/s | 1.2° | 2.2° | 1.0, 0.8, 0.9 | 0.59 to 0.92 |
+| **27, learns the noise** | **1.05 m** | 7.46 m | 3.28 m | 2.28 m | 1.40 m/s | 1.3° | 2.2° | 0.7, 0.7, 0.8 | 0.48 to 0.89 |
+| 27, told a tenth of the noise | 1.81 m | 10.21 m | 4.52 m | 2.95 m | 2.01 m/s | 3.3° | 8.3° | 128, 85, 78 | 0.96 to 1.15 |
+| 27, told a tenth, learns | 1.06 m | 8.92 m | 3.79 m | 2.47 m | 1.58 m/s | 1.7° | 2.6° | 0.8, 0.9, 0.9 | 0.51 to 0.88 |
+| 27, told ten times the noise | 2.59 m | 9.30 m | 4.50 m | 5.89 m | 2.69 m/s | 1.5° | 3.3° | 0.0, 0.0, 0.0 | 1.39 to 1.69 |
+| 27, told ten times, learns | 1.83 m | 7.58 m | 3.77 m | 2.44 m | 1.60 m/s | 1.4° | 2.4° | 0.2, 0.3, 0.3 | 0.89 to 1.37 |
 
 What that says:
 
@@ -104,6 +122,12 @@ What that says:
 - **27 errors are not proven to be better than 15 on this drone,** as far as the CEP goes. The rare large errors without satellites are smaller (CEP95 of 6.3 m instead of 9.1 m), but there is no interval for that yet.
 - **The noise has to be that of the whole drone,** and not that of the datasheet.
 - **With a cheap receiver, the position is claimed to be 6 times better than it is.** The filter takes the lasting errors of the receiver for new ones. It is a known limit of filters that do not estimate them.
+- **Learning the noise is better than to tune it.** `LearningNavigator` starts with ten times the noise that was found by hand. Without satellites, half of its positions are within 1.05 m instead of 1.70 m, and that is proven (0.48 to 0.89).
+  The height, the velocity and the claims are better too. With the precise receiver it is a little better, and with the cheap one there is no proven difference.
+- **But its worst positions are no better,** as the CEP95 and the RMS on the map show. In the first seconds, it cannot know yet.
+- **The first guess hardly matters.** If somebody states a tenth of the noise, the fixed filter is 80 to 130 times too sure without satellites, and the one that learns gets about the same results as before. If it begins with a hundred times too much, it takes longer than
+  most of these flights last to notice.
+- **It is honest about a cheap receiver,** because it sees that this scatters less than it claims, and takes the rest for an error that lasts.
 - **It finds its orientation in flight** in all runs, and is then as good as with a start that it was given.
 
 ## What this does not show

@@ -111,3 +111,4 @@ jobs:
       - run: cargo clippy --locked --release --target thumbv7em-none-eabihf
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends qemu-system-arm
       - run: timeout 120 cargo run --locked --release --target thumbv7em-none-eabihf
+      - run: timeout 120 cargo run --locked --release --target thumbv7em-none-eabihf --features large

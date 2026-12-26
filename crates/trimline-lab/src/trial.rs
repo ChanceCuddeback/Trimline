@@ -6,8 +6,8 @@ use trimline::{
     Rotation,
     imu::Imu,
     navigation::{
-        Aligner, Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors, Uncertainty,
-        Whereabouts,
+        Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator, Noise, SensorErrors,
+        Uncertainty, Whereabouts,
     },
 };
 
@@ -51,6 +51,51 @@ impl<const N: usize> Estimator for Navigator<f32, N> {
     fn covariance(&self) -> Option<SMatrix<f64, 9, 9>> {
         let all = &self.estimate().covariance;
         Some(all.fixed_view::<9, 9>(0, 0).map(f64::from))
+    }
+}
+
+impl<const N: usize, const S: usize> Estimator for LearningNavigator<f32, N, S> {
+    fn step(&mut self, reading: &Imu<f32>, seconds: f32) {
+        let _ = Controller::step(self, reading, Elapsed::seconds(seconds));
+    }
+
+    fn receive(&mut self, fix: &Fix<f32>, age: f32) {
+        let _ = Self::receive(self, fix, age);
+    }
+
+    fn now(&self) -> Option<Whereabouts<f32>> {
+        Some(Self::now(self))
+    }
+
+    fn covariance(&self) -> Option<SMatrix<f64, 9, 9>> {
+        Some(Self::covariance(self).map(f64::from))
+    }
+}
+
+/// Another algorithm with a receiver that claims to be so many times worse than it is. Below 1, it claims to be better.
+#[derive(Clone, Debug)]
+pub struct Misled<E>(pub E, pub f32);
+
+impl<E: Estimator> Estimator for Misled<E> {
+    fn step(&mut self, reading: &Imu<f32>, seconds: f32) {
+        self.0.step(reading, seconds);
+    }
+
+    fn receive(&mut self, fix: &Fix<f32>, age: f32) {
+        let fix = Fix {
+            position_sigma: fix.position_sigma * self.1,
+            velocity_sigma: fix.velocity_sigma * self.1,
+            ..*fix
+        };
+        self.0.receive(&fix, age);
+    }
+
+    fn now(&self) -> Option<Whereabouts<f32>> {
+        self.0.now()
+    }
+
+    fn covariance(&self) -> Option<SMatrix<f64, 9, 9>> {
+        self.0.covariance()
     }
 }
 

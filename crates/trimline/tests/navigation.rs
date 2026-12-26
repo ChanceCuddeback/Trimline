@@ -15,8 +15,8 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, SMatrix, SVector, UnitQuaternion, Vector3},
     navigation::{
-        Aligned, Aligner, Compass, EARTH_RATE, Fix, Geodetic, Integrator, NavigationState,
-        Navigator, Noise, SensorErrors, Uncertainty, gravity,
+        Aligned, Aligner, Compass, EARTH_RATE, Fix, Geodetic, Integrator, LearningNavigator,
+        NavigationState, Navigator, Noise, SensorErrors, Uncertainty, gravity, source,
     },
 };
 
@@ -1546,4 +1546,192 @@ fn on_the_ground_a_compass_does() {
         );
         assert!(largest < most);
     }
+}
+
+/// A drone with a cheap sensor and a receiver, whose navigator has to find out the noise. `seconds` later, it tells what it knows, and what is true.
+fn learn<const N: usize>(
+    seed: u64,
+    seconds: u32,
+    start: impl Fn(LearningNavigator<f32, N>) -> LearningNavigator<f32, N>,
+    claims: f32,
+) -> (LearningNavigator<f32, N>, Moment) {
+    let mut rng = Rng(seed * 32_452_843);
+    let drone = Drone::lively(&mut rng);
+    let chip = Chip::new(&mut rng, 0.01);
+    let truth = drone.at(0.0);
+    let turn = Rotation::exp(&(Vector3::from_fn(|_, _| rng.normal()) * 0.03));
+    let begin = NavigationState {
+        position: truth.position,
+        velocity: truth.velocity.map(|x| x as f32),
+        orientation: Rotation::exp(&(truth.orientation * turn).log().map(|x| x as f32)),
+        sensor: SensorErrors::none(),
+    };
+    let mut navigator = start(LearningNavigator::new(begin, &chip.known));
+    for i in 1..=seconds * 200 {
+        let now = f64::from(i) * 0.005;
+        let reading = chip.reads(&drone.felt(now - 0.005, now), 0.005, &mut rng);
+        navigator.step(&reading, Elapsed::seconds(0.005)).unwrap();
+        if i % 40 == 0 {
+            let mut fix = receive(&drone, now, &Vector3::zeros(), &mut rng);
+            fix.position_sigma *= claims;
+            fix.velocity_sigma *= claims;
+            assert!(navigator.receive(&fix, 0.0).unwrap().accepted);
+        }
+    }
+    (navigator, drone.at(f64::from(seconds)))
+}
+
+#[test]
+fn it_learns_how_noisy_its_sensors_are() {
+    // The first guess for the sensor is 100 and 300 times too much, and the receiver claims to be ten times better or worse than it is.
+    for claims in [0.1, 1.0, 10.0] {
+        let mut logs = [0.0; 6];
+        for seed in 1..=6 {
+            let (navigator, _) = learn::<27>(seed, 90, |new| new, claims);
+            let noise = navigator.noise();
+            let receiver = |source| navigator.scale(source) * claims;
+            let found = [
+                f64::from(noise.gyro) / USUAL.noise.gyro,
+                f64::from(noise.accel) / USUAL.noise.accel,
+                f64::from(receiver(source::POSITION_ACROSS)),
+                f64::from(receiver(source::POSITION_UPWARDS)),
+                f64::from(receiver(source::VELOCITY_ACROSS)),
+                f64::from(receiver(source::VELOCITY_UPWARDS)),
+            ];
+            println!("{claims} {found:.2?}");
+            for (sum, found) in logs.iter_mut().zip(found) {
+                *sum += found.ln().powi(2) / 6.0;
+            }
+        }
+        // The receiver to 20 %. The sensor is much better than it, so its own noise hardly shows.
+        assert!(logs[2..].iter().all(|log| log.sqrt() < 0.2), "{logs:?}");
+        assert!(logs[..2].iter().all(|log| log.sqrt() < 1.2), "{logs:?}");
+    }
+}
+
+#[test]
+fn a_navigator_that_learns_is_honest() {
+    let mut ratios = Vector3::<f64>::zeros();
+    let mut off = 0.0;
+    let count = 16;
+    for seed in 1..=count {
+        let (navigator, truth) = learn::<27>(100 + seed, 60, |new| new, 1.0);
+        let known = navigator.estimate();
+        let orientation = Rotation::exp(&wide(&known.mean.orientation.log()));
+        let turn: Vector3<f64> = (orientation.inverse() * truth.orientation).log();
+        let velocity = truth.velocity - wide(&known.mean.velocity);
+        let position = truth.position - known.mean.position;
+        let covariance = known.covariance.map(f64::from);
+        for (i, error) in [turn, velocity, position].iter().enumerate() {
+            let block = covariance.fixed_view::<3, 3>(3 * i, 3 * i).into_owned();
+            let fit = block.cholesky().unwrap().solve(error);
+            ratios[i] += fit.dot(error) / (3.0 * count as f64);
+        }
+        off += position.norm_squared() / count as f64;
+    }
+    println!("{ratios} {}", off.sqrt());
+    // It starts far too careful, and gives that up slowly.
+    assert!(
+        ratios.iter().all(|ratio| (0.15..1.8).contains(ratio)),
+        "{ratios}"
+    );
+    // The receiver alone is off by 3.7 m.
+    assert!(off.sqrt() < 1.2, "{off}");
+}
+
+#[test]
+fn what_a_receiver_hides_counts_as_uncertain() {
+    // It claims ten times more than what shows from fix to fix. So the rest may be there all the time.
+    let (navigator, _) = learn::<15>(3, 60, |new| new, 10.0);
+    let all = navigator.covariance();
+    let to_map = PLACE.level::<f32>().inverse().matrix();
+    let position = to_map * all.fixed_view::<3, 3>(6, 6) * to_map.transpose();
+    let sigma = position.map_diagonal(f32::sqrt);
+    let expected = Vector3::new(FIX[0], FIX[0], FIX[1]).map(|x| x as f32 * 10.0);
+    assert!(
+        (sigma.component_div(&expected) - Vector3::repeat(1.0)).norm() < 0.05,
+        "{sigma}"
+    );
+    // The filter itself does not know about that.
+    let known = &navigator.estimate().covariance;
+    assert!(known[(6, 6)].sqrt() < 1.5);
+    let velocity = (all - known.fixed_view::<9, 9>(0, 0))
+        .fixed_view::<6, 6>(0, 0)
+        .norm();
+    assert!(velocity < 1e-9);
+}
+
+#[test]
+fn a_learning_navigator_goes_on_from_a_saved_state() {
+    let (mut first, _) = learn::<15>(8, 5, |new| new.with_gate(5.0), 1.0);
+    let state = first.state();
+    let start = first.estimate().mean;
+    let mut second =
+        LearningNavigator::<f32, 15>::new(start, &Uncertainty::default()).with_gate(5.0);
+    second.restore(state);
+    let reading = Imu {
+        gyro: Vector3::new(0.1, 0.2, -0.3),
+        accel: Vector3::new(0.5, 0.3, 9.9),
+    };
+    let fix = Fix::new(start.position, start.velocity, 1.0, 2.0, 0.1);
+    for i in 0..200 {
+        let steps = [&mut first, &mut second].map(|navigator| {
+            let now = navigator.step(&reading, Elapsed::seconds(0.005));
+            if i % 40 == 39 {
+                navigator.receive(&fix, 0.05);
+            }
+            now
+        });
+        assert_eq!(steps[0], steps[1]);
+    }
+    assert_eq!(first.state(), second.state());
+    assert_eq!(first.noise(), second.noise());
+}
+
+#[test]
+fn it_learns_about_a_sensor_of_your_own() {
+    // A compass that is off by 0.1 rad and not by 0.01, on a drone that stands still.
+    let mut rng = Rng(4711);
+    let start = NavigationState::<f32> {
+        position: PLACE.to_ecef(),
+        velocity: Vector3::zeros(),
+        orientation: PLACE.level(),
+        sensor: SensorErrors::none(),
+    };
+    let mut navigator =
+        LearningNavigator::<f32, 15, 9>::new(start, &Uncertainty::default()).with_noise(quiet());
+    let reading = Imu {
+        gyro: Vector3::zeros(),
+        accel: Vector3::new(0.0, 0.0, 9.79),
+    };
+    let north = PLACE.level::<f32>().act(&Vector3::y());
+    for i in 0..12_000 {
+        navigator.step(&reading, Elapsed::seconds(0.005)).unwrap();
+        if i % 40 == 39 {
+            let off = Vector3::from_fn(|_, _| 0.1 * rng.normal() as f32);
+            navigator.see(&(Vector3::y() + off), &north, 0.01, source::OWN);
+            let fix = Fix::new(start.position, start.velocity, 1.5, 3.0, 0.1);
+            navigator.receive(&fix, 0.0);
+        }
+    }
+    let scale = navigator.scale(source::OWN);
+    assert!((8.0..12.0).contains(&scale), "{scale}");
+}
+
+#[test]
+fn a_learning_navigator_ignores_what_makes_no_sense() {
+    let (mut navigator, truth) = learn::<15>(5, 3, |new| new, 1.0);
+    let before = navigator.state();
+    let nan = Imu {
+        gyro: Vector3::new(f32::NAN, 0.0, 0.0),
+        accel: Vector3::zeros(),
+    };
+    assert!(navigator.step(&nan, Elapsed::seconds(0.005)).is_none());
+    let good = Fix::new(truth.position, Vector3::zeros(), 1.0, 1.0, 0.1);
+    let mut bad = good;
+    bad.position.x = f64::NAN;
+    assert!(navigator.receive(&bad, 0.0).is_none());
+    assert!(navigator.receive(&good, 100.0).is_none());
+    assert!(navigator.receive(&good, -1.0).is_none());
+    assert_eq!(navigator.state(), before);
 }

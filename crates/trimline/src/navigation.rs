@@ -44,13 +44,22 @@
 //!
 //! # What it needs
 //!
-//! - **A start.** It has to know where it is and how it is turned, roughly. A heading that is off by 40° is fine if you say so in
-//!   [`Uncertainty`] and the drone flies around soon. If nobody has any idea of it, the equations are wrong, so get one from a compass or from a short flight straight on.
-//!   [`AttitudeFilter`](crate::attitude::AttitudeFilter) tells what is up.
+//! - **A start,** see [below](#how-to-begin).
 //! - **All readings of the motion sensor,** as fast as it has them. They get added up with the corrections for [coning and sculling](Integrator), and only 50 times per second, the
 //!   filter does its large calculations.
 //! - **Movement.** What is wrong with the sensor only shows if it is pushed and turned. A drone that hovers learns nothing about its heading from satellites, nor about
 //!   the scales of the gyroscope. [`Navigator::estimate`] tells what is known. One that flies bends and speeds up learns both.
+//!
+//! # How to begin
+//!
+//! Before it can navigate, it has to know how it is turned. That is called alignment. A good gyroscope could feel how the Earth turns, and find north from that. A cheap one is off by ten times
+//! as much, so there are two other ways:
+//!
+//! - **On the ground, with a compass:** let it lie still for some seconds with an [`AttitudeFilter`](crate::attitude::AttitudeFilter). [`Aligned::on_ground`] puts that and the compass together.
+//! - **In flight, without a compass:** [`Aligner`] needs no guess at all. It compares what the satellites see with what the motion sensor feels. A drone that flies around in a lively way is done after 1 to 2 s.
+//!   One that hovers never is. This also helps if the program starts anew in the air.
+//!
+//! Both only have to be right to about 20°, and say how sure they are. The [`Navigator`] finds the rest while it flies: even if the heading is off by 40° at first, it is right to 0.3° half a minute later, if the drone moves.
 //!
 //! # How exact it is
 //!
@@ -80,13 +89,15 @@
 //! # Where it comes from
 //!
 //! The equations are those of Paul D. Groves, "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems", 2nd edition, for the axes of the Earth. His own filter with
-//! 15 states, written anew, is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
+//! 15 states is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
 //! them. And it carries the square root of the covariance, so that `f32` is enough.
 
+mod alignment;
 mod earth;
 mod increment;
 mod state;
 
+pub use alignment::{Aligned, Aligner, Compass};
 pub use earth::{EARTH_RATE, Geodetic, gravity};
 pub use increment::{Increment, Integrator};
 use nalgebra::{Matrix3, SMatrix, SVector, Vector3, Vector6};
@@ -205,6 +216,16 @@ impl<T: Real> Fix<T> {
             velocity_sigma: Vector3::new(speed, speed, speed),
         }
     }
+}
+
+/// Whether all numbers of a fix make sense, and those of its age.
+fn is_valid_fix<T: Real>(fix: &Fix<T>, age: T) -> bool {
+    age >= T::zero()
+        && all_finite(&fix.position)
+        && all_finite(&fix.velocity)
+        && [fix.position_sigma, fix.velocity_sigma]
+            .iter()
+            .all(|sigma| sigma.iter().all(|x| *x > T::zero()))
 }
 
 /// Where something is right now.
@@ -524,13 +545,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
     ///
     /// The verdict tells how well it fitted. `None` if it is older than what the filter remembers, or if a number makes no sense. Nothing changes then.
     pub fn receive(&mut self, fix: &Fix<T>, age: T) -> Option<Verdict<T>> {
-        let is_valid = age >= T::zero()
-            && all_finite(&fix.position)
-            && all_finite(&fix.velocity)
-            && [fix.position_sigma, fix.velocity_sigma]
-                .iter()
-                .all(|sigma| sigma.iter().all(|x| *x > T::zero()));
-        if !is_valid {
+        if !is_valid_fix(fix, age) {
             return None;
         }
         let then = self.at(age)?;

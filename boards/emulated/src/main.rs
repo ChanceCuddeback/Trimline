@@ -18,7 +18,8 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
     navigation::{
-        Fix, Geodetic, NavigationState, Navigator, Noise as MotionNoise, SensorErrors, Uncertainty,
+        Aligner, Fix, Geodetic, NavigationState, Navigator, Noise as MotionNoise, SensorErrors,
+        Uncertainty,
     },
     pointing::{Pointing, Slew, Target, Tracking, aim},
     skeg::{Controller, Elapsed},
@@ -114,6 +115,7 @@ fn main() -> ! {
     navigation::<15>();
     navigation::<21>();
     navigation::<27>();
+    alignment();
     bodies(&turns, &poses);
     guidance(&turns);
 
@@ -152,6 +154,42 @@ fn navigation<const N: usize>() {
         navigator.receive(&fix, 0.1).is_some()
     });
     hprintln!("{:>7} bytes", size_of::<Navigator<f32, N>>());
+}
+
+/// Finding the first orientation, while it speeds up and brakes.
+#[inline(never)]
+fn alignment() {
+    hprintln!("Aligner");
+    let place = Geodetic {
+        latitude: 0.58,
+        longitude: -1.95,
+        height: 340.0,
+    };
+    let mut aligner = Aligner::<f32>::new(
+        MotionNoise::default(),
+        SensorErrors::none(),
+        Uncertainty::default(),
+    );
+    let push = |i: usize| if (i / 16) % 2 == 0 { 0.2 } else { -0.2 };
+    cost("add", |i| {
+        aligner.add(
+            &Imu::from_dps_and_g([10.0, -5.0, 20.0], [push(i), 0.1, 1.0]),
+            0.005,
+        )
+    });
+    cost("receive", |i| {
+        for _ in 0..4 {
+            aligner.add(
+                &Imu::from_dps_and_g([10.0, -5.0, 20.0], [push(i), 0.1, 1.0]),
+                0.005,
+            );
+        }
+        let velocity = Vector3::new(push(i), 0.3, push(i + 8));
+        aligner
+            .receive(&Fix::new(place.to_ecef(), velocity, 1.5, 3.0, 0.1), 0.0)
+            .is_some()
+    });
+    hprintln!("{:>7} bytes", size_of::<Aligner<f32>>());
 }
 
 /// Trajectories, paths and followers, between places that are a few m apart.

@@ -2,7 +2,7 @@
 //!
 //! The drives, the sizes of all errors, and the equations of the filter that ours is compared with are from the software for his book, "Principles of GNSS, Inertial, and Multisensor
 //! Integrated Navigation Systems", 2nd edition. See `groves/README.md` and `groves/LICENSE.txt`. His filter is written anew in here from those equations: loosely coupled, with 15
-//! states, in `f64`.
+//! states, in `f64`. On the same readings, it says the same as his own program.
 
 mod common;
 
@@ -498,6 +498,43 @@ const KNOWN_SCALES: Noise<f64> = Noise {
     ..same(CONSUMER)
 };
 const SCALE_AND_SKEW: (f64, f64) = (0.05, 0.01);
+
+#[test]
+fn his_filter_in_here_says_what_his_own_program_says() {
+    let numbers = |text: &str| -> Vec<Vec<f64>> {
+        let line = |line: &str| line.split(',').map(|n| n.parse().unwrap()).collect();
+        text.lines().map(line).collect()
+    };
+    let vector = |line: &[f64], i: usize| Vector3::from_column_slice(&line[i..i + 3]);
+    let results = numbers(include_str!("groves/Results_1.csv"));
+    let (first, mut results) = (&results[0], results[1..].iter());
+    let start = Truth {
+        seconds: first[0],
+        position: vector(first, 7),
+        velocity: vector(first, 10),
+        orientation: Matrix3::from_column_slice(&first[13..22]),
+    };
+    let mut groves = Groves::new(CONSUMER, &start);
+    let (mut now, mut last, mut next) = (start.seconds, start.seconds, results.next());
+    for line in numbers(include_str!("groves/Readings_1.csv")) {
+        let reading = Imu {
+            accel: vector(&line, 1),
+            gyro: vector(&line, 4),
+        };
+        groves.step(&reading, line[0] - now);
+        now = line[0];
+        let Some(his) = next.filter(|his| (his[0] - now).abs() < 1e-6) else {
+            continue;
+        };
+        groves.receive(&vector(his, 1), &vector(his, 4), now - last);
+        (last, next) = (now, results.next());
+        let orientation = Matrix3::from_column_slice(&his[13..22]);
+        assert!((groves.position - vector(his, 7)).norm() < 1e-4);
+        assert!((groves.velocity - vector(his, 10)).norm() < 1e-5);
+        assert!((groves.orientation - orientation).norm() < 1e-6);
+    }
+    assert!(next.is_none() && now > 59.9);
+}
 
 #[test]
 fn with_the_same_states_it_is_as_good_as_his() {

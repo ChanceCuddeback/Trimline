@@ -11,11 +11,12 @@ use skeg::{
 };
 use trimline::{
     Manifold, Rotation,
+    attitude::{self, AttitudeFilter},
     imu::Imu,
     nalgebra::{Matrix3, SMatrix, SVector, UnitQuaternion, Vector3},
     navigation::{
-        EARTH_RATE, Fix, Geodetic, Integrator, NavigationState, Navigator, Noise, SensorErrors,
-        Uncertainty, gravity,
+        Aligned, Aligner, Compass, EARTH_RATE, Fix, Geodetic, Integrator, NavigationState,
+        Navigator, Noise, SensorErrors, Uncertainty, gravity,
     },
 };
 
@@ -1045,4 +1046,495 @@ fn it_finds_its_heading_even_from_a_bad_guess() {
     let score = score::<f64, 27>(&flight, 10, Drone::lively, 30.0);
     assert!((0.8..1.2).contains(&score.all), "{}", score.all);
     assert!(score.typical[0].to_degrees() < 0.5);
+}
+
+/// A cheap sensor with errors of the usual size. How well the offset of the gyroscope is known is up to the test.
+struct Chip {
+    errors: SensorErrors<f64>,
+    known: Uncertainty<f32>,
+}
+
+impl Chip {
+    fn new(rng: &mut Rng, gyro_offset: f64) -> Self {
+        let usual = USUAL.uncertainty;
+        let sigma = [
+            usual.accel_offset,
+            gyro_offset,
+            usual.scale,
+            usual.scale,
+            usual.skew,
+            usual.skew,
+        ];
+        let wrong = SVector::<f64, 27>::from_fn(|i, _| {
+            if i < 9 {
+                0.0
+            } else {
+                rng.normal() * sigma[i / 3 - 3]
+            }
+        });
+        let perfect = NavigationState {
+            position: Vector3::zeros(),
+            velocity: Vector3::zeros(),
+            orientation: Rotation::identity(),
+            sensor: SensorErrors::none(),
+        };
+        Self {
+            errors: perfect.plus(&wrong).sensor,
+            known: Uncertainty {
+                gyro_offset: gyro_offset as f32,
+                ..Uncertainty::default()
+            },
+        }
+    }
+
+    fn reads(&self, felt: &Imu<f64>, dt: f64, rng: &mut Rng) -> Imu<f32> {
+        let mut any = |size: f64| Vector3::from_fn(|_, _| rng.normal() * size / dt.sqrt());
+        let gyro = felt.gyro + any(USUAL.noise.gyro);
+        let accel = felt.accel + any(USUAL.noise.accel);
+        let e = &self.errors;
+        Imu {
+            gyro: (e.gyro_matrix.try_inverse().unwrap() * gyro + e.gyro_offset).map(|x| x as f32),
+            accel: (e.accel_matrix.try_inverse().unwrap() * accel + e.accel_offset)
+                .map(|x| x as f32),
+        }
+    }
+}
+
+/// What a receiver says about a moment.
+fn receive(drone: &Drone, then: f64, antenna: &Vector3<f64>, rng: &mut Rng) -> Fix<f32> {
+    let [across, upwards, speed] = FIX;
+    let seen = drone.at(then);
+    let rate = drone.felt(then - 0.001, then + 0.001).gyro;
+    let off = Vector3::new(
+        across * rng.normal(),
+        across * rng.normal(),
+        upwards * rng.normal(),
+    );
+    let velocity = seen.velocity
+        + seen.orientation.act(&rate.cross(antenna))
+        + Vector3::from_fn(|_, _| speed * rng.normal());
+    let position = seen.position + seen.orientation.act(antenna) + drone.level.act(&off);
+    Fix::new(
+        position,
+        velocity.map(|x| x as f32),
+        across as f32,
+        upwards as f32,
+        speed as f32,
+    )
+}
+
+/// The turn from what is claimed to the truth about the axes of the body: the part about the vertical, and the rest.
+fn wrong_turn(found: &NavigationState<f32>, truth: &Moment) -> (f64, f64) {
+    let found = Rotation::exp(&wide(&found.orientation.log()));
+    let off: Vector3<f64> = (found.inverse() * truth.orientation).log();
+    let up = truth.orientation.inverse().act(&truth.position.normalize());
+    let heading = off.dot(&up);
+    (heading, (off - up * heading).norm())
+}
+
+/// Finds the orientation in many flights: after how many seconds it is done on average, and the squares of the errors of the heading and the tilt compared to what is claimed.
+/// The same for the velocity comes last. It does not stop before `after` seconds.
+fn align(
+    drone: fn(&mut Rng) -> Drone,
+    gyro_offset: f64,
+    late: f64,
+    antenna: Vector3<f64>,
+    limit: f32,
+    after: f64,
+) -> (f64, f64, f64, f64) {
+    let flights = 60_u32;
+    let (mut seconds, mut heading, mut tilt, mut speed) = (0.0, 0.0, 0.0, 0.0);
+    for seed in 1..=flights {
+        let mut rng = Rng(u64::from(seed) * 7919);
+        let drone = drone(&mut rng);
+        let chip = Chip::new(&mut rng, gyro_offset);
+        let mut aligner = Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known)
+            .with_antenna(antenna.map(|x| x as f32))
+            .with_limit(limit);
+        let found = (1..=8000_u32).find_map(|i| {
+            let now = f64::from(i) * 0.005;
+            assert!(aligner.add(
+                &chip.reads(&drone.felt(now - 0.005, now), 0.005, &mut rng),
+                0.005
+            ));
+            if i % 40 != 0 || now < late + 0.05 {
+                return None;
+            }
+            let fix = receive(&drone, now - late, &antenna, &mut rng);
+            let aligned = aligner.receive(&fix, late as f32)?;
+            (now > after).then_some((now, aligned))
+        });
+        let (now, aligned) = found.unwrap_or_else(|| panic!("flight {seed}"));
+        let off = wrong_turn(&aligned.state, &drone.at(now));
+        let faster = (wide(&aligned.state.velocity) - drone.at(now).velocity).norm();
+        let claimed = aligned.uncertainty;
+        assert!(claimed.heading < limit && claimed.tilt < 0.1);
+        let part = |off: f64, sigma: f32| (off / f64::from(sigma)).powi(2) / f64::from(flights);
+        seconds += now / f64::from(flights);
+        heading += part(off.0, claimed.heading);
+        tilt += part(off.1, claimed.tilt) / 2.0;
+        speed += part(faster, claimed.velocity) / 3.0;
+    }
+    (seconds, heading, tilt, speed)
+}
+
+/// Flies in the same way, but 5 times more gently.
+fn gentle(rng: &mut Rng) -> Drone {
+    let lively = Drone::lively(rng);
+    Drone {
+        waves: lively
+            .waves
+            .map(|axis| axis.map(|(size, speed, start)| (size * 0.2, speed, start))),
+        ..lively
+    }
+}
+
+#[test]
+fn it_finds_its_orientation_in_flight_without_any_guess() {
+    let here = Vector3::zeros();
+    let there = Vector3::new(0.5, -0.3, 0.4);
+    for (name, drone, gyro_offset, late, antenna, limit, after, longest) in [
+        (
+            "lively",
+            Drone::lively as fn(&mut Rng) -> Drone,
+            0.000_5,
+            0.0,
+            here,
+            0.35,
+            0.0,
+            2.0,
+        ),
+        (
+            "late, antenna",
+            Drone::lively,
+            0.000_5,
+            0.137,
+            there,
+            0.35,
+            0.0,
+            2.5,
+        ),
+        (
+            "very late",
+            Drone::lively,
+            0.000_5,
+            0.29,
+            here,
+            0.35,
+            0.0,
+            2.5,
+        ),
+        (
+            "never rested",
+            Drone::lively,
+            0.01,
+            0.0,
+            here,
+            0.35,
+            0.0,
+            2.0,
+        ),
+        (
+            "a long time",
+            Drone::lively,
+            0.002,
+            0.0,
+            here,
+            0.35,
+            20.0,
+            25.0,
+        ),
+        ("exact", Drone::lively, 0.000_5, 0.0, here, 0.1, 0.0, 10.0),
+        ("gentle", gentle, 0.000_5, 0.0, here, 0.35, 0.0, 10.0),
+    ] {
+        let (seconds, heading, tilt, speed) =
+            align(drone, gyro_offset, late, antenna, limit, after);
+        println!("{name}: {seconds:.1} s, {heading:.2} {tilt:.2} {speed:.2}");
+        assert!(seconds < longest, "{name}: {seconds}");
+        // 1 is honest.
+        // A wrong scale of the gyroscope adds up over the turns. What it claims then is the worst case.
+        let least = if after > 0.0 { 0.15 } else { 0.5 };
+        for ratio in [heading, tilt] {
+            assert!((least..1.6).contains(&ratio), "{name}: {heading} {tilt}");
+        }
+        // The velocity since a late fix counts the tilt fully, which is a bit too careful.
+        assert!((0.3..1.4).contains(&speed), "{name}: {speed}");
+    }
+}
+
+#[test]
+fn with_perfect_sensors_it_finds_exactly_the_right_orientation() {
+    // In a fast plane, whose nose points anywhere. The fixes are late, and the antenna is far away.
+    let antenna = Vector3::new(2.0, 1.0, -0.5);
+    let perfect = Uncertainty {
+        scale: 0.0,
+        skew: 0.0,
+        accel_offset: 0.0,
+        gyro_offset: 0.0,
+        ..Uncertainty::default()
+    };
+    for seed in 1..=50 {
+        let mut rng = Rng(seed * 7919);
+        let lively = Drone::lively(&mut rng);
+        let mut drone = Drone {
+            heading: lively
+                .heading
+                .map(|(size, speed, start)| (size * 3.0, speed, start)),
+            ..lively
+        };
+        drone.waves[0][0] = (100_000.0, 0.005, 0.1);
+        let mut aligner = Aligner::<f64>::new(Noise::default(), SensorErrors::none(), perfect)
+            .with_antenna(antenna);
+        let mut found = None;
+        for i in 1..=2000_u32 {
+            let now = f64::from(i) * 0.005;
+            aligner.add(&drone.felt(now - 0.005, now), 0.005);
+            if i % 40 == 0 {
+                let seen = drone.at(now - 0.1);
+                let rate = drone.felt(now - 0.1005, now - 0.0995).gyro;
+                let velocity = seen.velocity + seen.orientation.act(&rate.cross(&antenna));
+                let position = seen.position + seen.orientation.act(&antenna);
+                found = aligner.receive(&Fix::new(position, velocity, 0.1, 0.1, 0.1), 0.1);
+            }
+        }
+        let (state, truth) = (found.unwrap().state, drone.at(10.0));
+        let turn: Vector3<f64> = (state.orientation.inverse() * truth.orientation).log();
+        assert!(turn.norm().to_degrees() < 0.1, "{seed}: {turn}");
+        // A reading is an average, so it shows the rate from half a reading before. That is how much the swing of the antenna is off.
+        let rate = |t: f64| drone.felt(t - 0.001, t + 0.001).gyro;
+        let swing = (rate(9.9) - rate(9.895)).norm() * 0.5 * antenna.norm();
+        let velocity = (state.velocity - truth.velocity).norm();
+        let position = (state.position - truth.position).norm();
+        assert!(velocity < 0.05 + 1.5 * swing, "{velocity} {swing}");
+        assert!(position < 0.05 + 1.5 * swing, "{position} {swing}");
+    }
+}
+
+#[test]
+fn what_it_finds_is_a_good_start() {
+    let (mut heading, mut honest, mut count) = (0.0, 0.0, 0.0);
+    for seed in 1..=20 {
+        let mut rng = Rng(seed * 15_485_863);
+        let drone = Drone::lively(&mut rng);
+        let chip = Chip::new(&mut rng, 0.000_5);
+        let none = Vector3::zeros();
+        let mut aligner = Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known);
+        let mut navigator: Option<Navigator<f32, 27>> = None;
+        for i in 1..=200 * 40_u32 {
+            let now = f64::from(i) * 0.005;
+            let reading = chip.reads(&drone.felt(now - 0.005, now), 0.005, &mut rng);
+            let fix = (i % 40 == 0).then(|| receive(&drone, now, &none, &mut rng));
+            if let Some(navigator) = &mut navigator {
+                navigator.step(&reading, Elapsed::seconds(0.005)).unwrap();
+                if let Some(fix) = fix {
+                    assert!(navigator.receive(&fix, 0.0).unwrap().accepted);
+                    if now > 30.0 {
+                        let (off, _) = wrong_turn(&navigator.estimate().mean, &drone.at(now));
+                        let mean = &navigator.estimate().mean;
+                        let up = mean
+                            .orientation
+                            .inverse()
+                            .act(&mean.position.normalize().map(|x| x as f32));
+                        let turn = navigator
+                            .estimate()
+                            .covariance
+                            .fixed_view::<3, 3>(0, 0)
+                            .into_owned();
+                        heading += off * off;
+                        honest += off * off / f64::from(up.dot(&(turn * up)));
+                        count += 1.0;
+                    }
+                }
+            } else {
+                assert!(aligner.add(&reading, 0.005));
+                let aligned = fix.and_then(|fix| aligner.receive(&fix, 0.0));
+                navigator = aligned
+                    .map(|start| Navigator::new(Noise::default(), start.state, &start.uncertainty));
+            }
+        }
+    }
+    let (heading, honest) = (f64::sqrt(heading / count).to_degrees(), honest / count);
+    println!("{heading}° {honest}");
+    assert!(
+        heading < 0.6 && (0.5..1.5).contains(&honest),
+        "{heading} {honest}"
+    );
+}
+
+#[test]
+fn it_does_not_find_what_nothing_shows() {
+    // Hovering, and speeding up steadily.
+    let steady = |_: &mut Rng| {
+        // A quarter of a very slow wave is almost the same push all the time.
+        let nothing = (0.0, 1.0, 0.0);
+        Drone {
+            level: PLACE.level(),
+            origin: PLACE.to_ecef(),
+            waves: [
+                [(20_000.0, 0.01, FRAC_PI_2), nothing, nothing],
+                [nothing; 3],
+                [nothing; 3],
+            ],
+            heading: [nothing; 2],
+            rocks: (0.0, 0.0),
+        }
+    };
+    for drone in [Drone::hovering as fn(&mut Rng) -> Drone, steady] {
+        for seed in 1..=10 {
+            let mut rng = Rng(seed * 7919);
+            let drone = drone(&mut rng);
+            let chip = Chip::new(&mut rng, 0.000_5);
+            let mut aligner =
+                Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known);
+            for i in 1..=200 * 20_u32 {
+                let now = f64::from(i) * 0.005;
+                aligner.add(
+                    &chip.reads(&drone.felt(now - 0.005, now), 0.005, &mut rng),
+                    0.005,
+                );
+                if i % 40 == 0 {
+                    let fix = receive(&drone, now, &Vector3::zeros(), &mut rng);
+                    assert_eq!(aligner.receive(&fix, 0.0), None, "{seed} {now}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn alignment_ignores_what_makes_no_sense() {
+    let mut rng = Rng(7);
+    let drone = Drone::lively(&mut rng);
+    let chip = Chip::new(&mut rng, 0.000_5);
+    let run = |disturb: bool, rng: &mut Rng| {
+        let mut aligner = Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known);
+        let nan = Vector3::new(0.0, f32::NAN, 0.0);
+        (1..=2000_u32).find_map(|i| {
+            let now = f64::from(i) * 0.005;
+            let reading = chip.reads(&drone.felt(now - 0.005, now), 0.005, rng);
+            aligner.add(&reading, 0.005);
+            let fix = (i % 40 == 0).then(|| receive(&drone, now, &Vector3::zeros(), rng));
+            if disturb {
+                assert!(!aligner.add(
+                    &Imu {
+                        gyro: nan,
+                        ..reading
+                    },
+                    0.005
+                ));
+                assert!(!aligner.add(&reading, f32::NAN));
+                assert!(!aligner.add(&reading, -1.0));
+            }
+            let fix = fix?;
+            if disturb {
+                assert_eq!(
+                    aligner.receive(
+                        &Fix {
+                            velocity: nan,
+                            ..fix
+                        },
+                        0.0
+                    ),
+                    None
+                );
+                assert_eq!(
+                    aligner.receive(
+                        &Fix {
+                            velocity_sigma: Vector3::repeat(f32::INFINITY),
+                            ..fix
+                        },
+                        0.0
+                    ),
+                    None
+                );
+                assert_eq!(aligner.receive(&fix, 5.0), None);
+                assert_eq!(aligner.receive(&fix, f32::NAN), None);
+            }
+            let found = aligner.receive(&fix, 0.0);
+            if disturb {
+                // The same time once more.
+                assert_eq!(aligner.receive(&fix, 0.0), None);
+            }
+            found
+        })
+    };
+    let clean = run(false, &mut Rng(8)).unwrap();
+    assert_eq!(run(true, &mut Rng(8)), Some(clean));
+}
+
+#[test]
+fn on_the_ground_a_compass_does() {
+    // The field in Arizona, to the east, to the north and upwards, in µT.
+    let field = Vector3::new(8.0, 23.0, -40.0);
+    let level = PLACE.level::<f64>();
+    // An ordinary compass, and one that is so good that only the tilt counts.
+    for (sigma, most) in [(0.05, 10.0), (0.002, 3.0)] {
+        let (mut heading, mut tilt, mut largest) = (0.0, 0.0, 0.0_f64);
+        let runs = 60_u32;
+        for seed in 1..=runs {
+            let mut rng = Rng(u64::from(seed) * 7919);
+            let chip = Chip::new(&mut rng, 0.02);
+            // On a slope, looking anywhere.
+            let turned = Rotation::exp(&(Vector3::z() * (TAU * rng.uniform())))
+                * Rotation::exp(&Vector3::new(0.15 * rng.normal(), 0.15 * rng.normal(), 0.0));
+            let orientation = level * turned;
+            let truth = Moment {
+                position: PLACE.to_ecef(),
+                velocity: Vector3::zeros(),
+                orientation,
+                felt: Vector3::zeros(),
+            };
+            let felt = Imu {
+                gyro: orientation.inverse().act(&(Vector3::z() * EARTH_RATE)),
+                accel: orientation.inverse().act(&-gravity(&truth.position)),
+            };
+            let mut filter = AttitudeFilter::<f32>::new(attitude::Noise::default());
+            let mut attitude = None;
+            for _ in 0..200 * 10 {
+                attitude =
+                    filter.step(&chip.reads(&felt, 0.005, &mut rng), Elapsed::seconds(0.005));
+            }
+            let seen = turned.inverse().act(&field.normalize())
+                + Vector3::from_fn(|_, _| rng.normal() * sigma);
+            let compass = Compass {
+                seen: (seen * 48.0).map(|x| x as f32),
+                field: field.map(|x| x as f32),
+                sigma: sigma as f32,
+            };
+            let aligned = Aligned::on_ground(&PLACE, 3.0, &attitude.unwrap(), &compass).unwrap();
+            let off = wrong_turn(&aligned.state, &truth);
+            let claimed = aligned.uncertainty;
+            heading += (off.0 / f64::from(claimed.heading)).powi(2) / f64::from(runs);
+            tilt += (off.1 / f64::from(claimed.tilt)).powi(2) / f64::from(2 * runs);
+            largest = largest.max(f64::from(claimed.heading).to_degrees());
+            let bias = wide(&aligned.state.sensor.gyro_offset) - chip.errors.gyro_offset;
+            assert!(
+                bias.amax() < 5.0 * f64::from(claimed.gyro_offset),
+                "{bias} {}",
+                claimed.gyro_offset
+            );
+            // Nothing to go by at the magnetic poles, or without numbers.
+            for (seen, field) in [
+                (compass.seen, Vector3::z()),
+                (Vector3::zeros(), compass.field),
+                (Vector3::repeat(f32::NAN), compass.field),
+            ] {
+                let compass = Compass {
+                    seen,
+                    field,
+                    ..compass
+                };
+                assert_eq!(
+                    Aligned::on_ground(&PLACE, 3.0, &attitude.unwrap(), &compass),
+                    None
+                );
+            }
+        }
+        println!("{heading} {tilt} {largest}°");
+        assert!(
+            (0.5..1.6).contains(&heading) && (0.4..1.6).contains(&tilt),
+            "{heading} {tilt}"
+        );
+        assert!(largest < most);
+    }
 }

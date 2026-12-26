@@ -40,6 +40,9 @@ With 27 errors, 50 large steps and 5 fixes per second, that is 21 million instru
 level.** Run it next to that, with a lower priority. Its matrices need stack
 on top of the bytes that it keeps. Nobody has measured how much, but it runs in the 128 KB of this chip.
 
+Before that, `Aligner` finds the first orientation. It takes about 500 instructions for a reading, 960 at most, and 220 000 for a fix, because it computes with `f64` there. It keeps 2 448 bytes, and is not needed any more
+afterwards.
+
 Bodies and pointing, with an inertia that has numbers outside of the diagonal:
 
 | | Instructions |

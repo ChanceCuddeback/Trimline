@@ -60,6 +60,20 @@ fn main() -> ! {
     timer.clear_current();
     timer.enable_counter();
 
+    if cfg!(feature = "large") {
+        learning::<27>();
+    } else {
+        everything();
+    }
+    debug::exit(EXIT_SUCCESS);
+    loop {
+        cortex_m::asm::wfi();
+    }
+}
+
+/// All that fits into 128 KB.
+#[inline(never)]
+fn everything() {
     // From small turns to large ones.
     let turns: [Vector3<f32>; 64] =
         core::array::from_fn(|i| Vector3::new(0.7, -0.4, 0.55) * ((i + 1) as f32 / 25.0));
@@ -119,13 +133,6 @@ fn main() -> ! {
     alignment();
     bodies(&turns, &poses);
     guidance(&turns);
-    // Last, because it needs the most memory.
-    learning::<27>();
-
-    debug::exit(EXIT_SUCCESS);
-    loop {
-        cortex_m::asm::wfi();
-    }
 }
 
 /// A motion sensor at 1000 readings per second together with a satellite receiver.

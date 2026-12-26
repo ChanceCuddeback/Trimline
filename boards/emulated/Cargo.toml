@@ -14,6 +14,10 @@ name = "emulated-board"
 test = false
 bench = false
 
+[features]
+# A chip with 256 KB of memory instead of 128 KB, and only what needs that.
+large = []
+
 [dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"

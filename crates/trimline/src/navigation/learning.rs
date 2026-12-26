@@ -94,26 +94,25 @@ impl<T: Real, const N: usize> Since<T, N> {
         transition
             .fixed_view_mut::<MOVING, N>(0, 0)
             .copy_from(&self.transition);
-        let scattered = |part: &Moving<T>| {
-            let mut all = SMatrix::<T, N, N>::zeros();
-            all.fixed_view_mut::<MOVING, MOVING>(0, 0).copy_from(part);
-            all
-        };
-        let drifted = |from: usize, variance: T| {
-            let mut all = SMatrix::<T, N, N>::zeros();
-            all.fixed_view_mut::<3, 3>(from, from)
+        learner.moved(&transition, &[]);
+        // One after the other, because a chip has little room for all of them at once.
+        let nothing = SMatrix::<T, N, N>::identity();
+        for (source, part) in [(GYRO, &self.gyro), (ACCEL, &self.accel)] {
+            let mut noise = SMatrix::<T, N, N>::zeros();
+            noise.fixed_view_mut::<MOVING, MOVING>(0, 0).copy_from(part);
+            learner.moved(&nothing, &[(source, noise)]);
+        }
+        let drifts = [
+            (GYRO_DRIFT, GYRO_OFFSET, self.gyro_drift),
+            (ACCEL_DRIFT, ACCEL_OFFSET, self.accel_drift),
+        ];
+        for (source, from, variance) in drifts {
+            let mut noise = SMatrix::<T, N, N>::zeros();
+            noise
+                .fixed_view_mut::<3, 3>(from, from)
                 .fill_diagonal(variance);
-            all
-        };
-        learner.moved(
-            &transition,
-            &[
-                (GYRO, scattered(&self.gyro)),
-                (ACCEL, scattered(&self.accel)),
-                (GYRO_DRIFT, drifted(GYRO_OFFSET, self.gyro_drift)),
-                (ACCEL_DRIFT, drifted(ACCEL_OFFSET, self.accel_drift)),
-            ],
-        );
+            learner.moved(&nothing, &[(source, noise)]);
+        }
     }
 }
 

@@ -44,13 +44,22 @@
 //!
 //! # What it needs
 //!
-//! - **A start.** It has to know where it is and how it is turned, roughly. A heading that is off by 40° is fine if you say so in
-//!   [`Uncertainty`] and the drone flies around soon. If nobody has any idea of it, the equations are wrong, so get one from a compass or from a short flight straight on.
-//!   [`AttitudeFilter`](crate::attitude::AttitudeFilter) tells what is up.
+//! - **A start,** see [below](#how-to-begin).
 //! - **All readings of the motion sensor,** as fast as it has them. They get added up with the corrections for [coning and sculling](Integrator), and only 50 times per second, the
 //!   filter does its large calculations.
 //! - **Movement.** What is wrong with the sensor only shows if it is pushed and turned. A drone that hovers learns nothing about its heading from satellites, nor about
 //!   the scales of the gyroscope. [`Navigator::estimate`] tells what is known. One that flies bends and speeds up learns both.
+//!
+//! # How to begin
+//!
+//! Before it can navigate, it has to know how it is turned. That is called alignment. A good gyroscope could feel how the Earth turns, and find north from that. A cheap one is off by ten times
+//! as much, so there are two other ways:
+//!
+//! - **On the ground, with a compass:** let it lie still for some seconds with an [`AttitudeFilter`](crate::attitude::AttitudeFilter). [`Aligned::on_ground`] puts that and the compass together.
+//! - **In flight, without a compass:** [`Aligner`] needs no guess at all. It compares what the satellites see with what the motion sensor feels. A drone that flies around in a lively way is done after 1 to 2 s.
+//!   One that hovers never is. This also helps if the program starts anew in the air.
+//!
+//! Both only have to be right to about 20°, and say how sure they are. The [`Navigator`] finds the rest while it flies: even if the heading is off by 40° at first, it is right to 0.3° half a minute later, if the drone moves.
 //!
 //! # How exact it is
 //!

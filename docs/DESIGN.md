@@ -118,6 +118,11 @@ It is made for a small drone with cheap sensors. The equations are those of Grov
 - **A late fix is compared with where the body was,** and the equations tell how errors of today showed at that time. PX4 and ArduPilot run the whole filter in the past instead, and predict from there. That needs
   a second filter for the present, and is no more exact as long as the noise of the motion sensor in 0.2 s is small.
 
+**Alignment comes in two steps,** as Groves has it: a coarse one, and then the filter itself. The coarse one does not have to be good, because the filter copes with 40°. In flight, `Aligner` solves Wahba's problem: the turn that makes the
+velocities from the satellites fit to what the body felt. It takes the differences to the average, so that it needs no velocity to begin with, and it knows what offsets and scales do to the result.
+The alternative was a set of filters that each believe in another heading. That costs many times more on a chip, and needs a rule to pick one. Finding north from the turn of the Earth does not work with cheap sensors: it
+turns by 15° per hour, and they are off by more than 100° per hour.
+
 **How it was checked.** The drives and the sizes of all errors come from the software for the book of Groves. They are motions, so the tests make the readings from them. The filter that it is compared with is
 written anew from his equations. On the same readings, it agrees with his own program to 0.003 mm over four runs, and one of them is a test. Drones come from formulas, where everything is known. Over 20 flights, the squared error compared to what the filter claims is 0.97,
 and 1 is perfect. **It has not seen a recording of a real flight yet.**

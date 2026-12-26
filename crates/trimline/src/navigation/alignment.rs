@@ -62,11 +62,13 @@ impl<T: Real> Aligned<T> {
         );
         let orientation = Rotation::exp(&(Vector3::z() * turn)) * attitude.orientation;
         // The flatter the field, the better. A tilt brings some of what points down into it.
-        let tilt = attitude.tilt_sigma();
+        // The accelerometer's offset tilts it too, and the attitude filter cannot know that.
+        let usual = Uncertainty::default();
+        let by_offset = usual.accel_offset / real(crate::imu::GRAVITY);
+        let tilt = ComplexField::hypot(attitude.tilt_sigma(), by_offset);
         let steep = field.z / across(&field);
         let by_compass = compass.sigma / across(&field);
         let heading = ComplexField::hypot(by_compass, tilt * steep);
-        let usual = Uncertainty::default();
         let bias = |i: usize| attitude.covariance[(i + 3, i + 3)];
         let gyro_offset = RealField::max(RealField::max(bias(0), bias(1)), bias(2));
         let state = NavigationState {
@@ -78,15 +80,13 @@ impl<T: Real> Aligned<T> {
                 ..SensorErrors::none()
             },
         };
-        // The accelerometer's offset tilts it, and the attitude filter cannot know that.
-        let by_offset = usual.accel_offset / real(crate::imu::GRAVITY);
         let is_valid = state.is_finite() && FloatCore::is_finite(heading);
         is_valid.then_some(Self {
             state,
             uncertainty: Uncertainty {
                 position: position_sigma,
                 velocity: real(0.05),
-                tilt: ComplexField::hypot(tilt, by_offset),
+                tilt,
                 heading,
                 gyro_offset: ComplexField::sqrt(gyro_offset),
                 ..usual
@@ -186,7 +186,7 @@ impl Sums {
         turned = Rotation::exp(&(axis * RealField::atan2(sine, cosine))) * turned;
         // And then the best of all turns (Gauss-Newton). It is close already.
         let inverse = known.try_inverse()?;
-        for _ in 0..5 {
+        for _ in 0..3 {
             let products = turned.matrix().transpose() * self.both;
             let across = products - products.transpose();
             let pull = Vector3::new(across[(2, 1)], across[(0, 2)], across[(1, 0)]);
@@ -259,6 +259,9 @@ pub struct Aligner<T, const K: usize = 16> {
     rate: Vector3<T>,
     /// From the axes of the body at the last step to those at the beginning.
     turned: Rotation<T>,
+    /// The sum of all turns along these axes, in rad, and the largest square of it so far: what a wrong scale of the gyroscope makes of it.
+    swept: Vector3<T>,
+    widest: T,
     /// Until the last step, without the swing of the antenna.
     felt: Felt<T>,
     past: heapless::Vec<Felt<T>, K>,
@@ -285,6 +288,8 @@ impl<T: Real, const K: usize> Aligner<T, K> {
             recent: Integrator::new(),
             rate: Vector3::zeros(),
             turned: Rotation::identity(),
+            swept: Vector3::zeros(),
+            widest: T::zero(),
             felt: Felt {
                 micros: 0,
                 push: Vector3::zeros(),
@@ -326,6 +331,8 @@ impl<T: Real, const K: usize> Aligner<T, K> {
         self.recent.add(&corrected, seconds);
         if self.recent.sum().seconds > real(STEP * 0.999) {
             let increment = self.recent.take();
+            self.swept += self.turned.act(&increment.turned.log());
+            self.widest = RealField::max(self.widest, self.swept.norm_squared());
             (self.felt, self.turned) = self.after(&increment);
             if self.past.is_full() {
                 self.past.remove(0);
@@ -446,8 +453,8 @@ impl<T: Real, const K: usize> Aligner<T, K> {
         let known = &self.uncertainty;
         let strength = square(real::<T>(crate::imu::GRAVITY));
         // A wrong scale or a skew pushes like an offset, because there is always gravity.
-        let accel =
-            square(known.accel_offset) + (square(known.scale) + square(known.skew)) * strength;
+        let inexact = square(known.scale) + square(known.skew);
+        let accel = square(known.accel_offset) + inexact * strength;
         let gyro = square(known.gyro_offset);
         let by_accel = single(scatter * self.sums.by_turned);
         let by_gyro = single(scatter * self.sums.by_bent) + now.turned;
@@ -455,7 +462,7 @@ impl<T: Real, const K: usize> Aligner<T, K> {
         let covariance = single(*scatter)
             + by_accel * by_accel.transpose() * accel
             + by_gyro * by_gyro.transpose() * gyro
-            + Matrix3::identity() * scattered;
+            + Matrix3::identity() * (scattered + inexact * self.widest);
 
         let orientation = *start * turned;
         let fall = gravity(&fix.position.map(real::<T>)) * age;
@@ -470,8 +477,11 @@ impl<T: Real, const K: usize> Aligner<T, K> {
         let speed = square(fix.velocity_sigma.max())
             + level * push.norm_squared()
             + vertical * across.norm_squared();
-        let moved = (fix.velocity + velocity) * (age * real::<T>(0.5));
-        let position = moved - orientation.act(&self.antenna);
+        // The antenna was somewhere else at that time, and swung.
+        let before = orientation * Rotation::exp(&(self.rate * -age));
+        let swing = before.act(&self.rate.cross(&self.antenna));
+        let moved = (fix.velocity - swing + velocity) * (age * real::<T>(0.5));
+        let position = moved - before.act(&self.antenna);
         Aligned {
             state: NavigationState {
                 position: fix.position + wide(&position),
@@ -486,6 +496,120 @@ impl<T: Real, const K: usize> Aligner<T, K> {
                 heading: ComplexField::sqrt(vertical),
                 ..*known
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::UnitQuaternion;
+
+    use super::*;
+
+    /// Something between -1 and 1 that looks random.
+    fn any(i: u32) -> f64 {
+        let x = (f64::from(i) * 12.9898).sin() * 43_758.545_3;
+        2.0 * (x - x.floor()) - 1.0
+    }
+
+    #[test]
+    fn it_finds_the_best_of_all_turns() {
+        for case in 0..100_u32 {
+            let vector = |i: u32| Vector3::new(any(i), any(i + 1), any(i + 2));
+            let truth = Rotation::exp(&(vector(case * 1000 + 7) * 2.0));
+            let mut sums = Sums::new();
+            let mut all = [(Vector3::zeros(), Vector3::zeros(), 0.0); 12];
+            for (i, one) in (0..).zip(&mut all) {
+                let k = case * 1000 + 10 * i + 11;
+                // Mostly gravity, for longer and longer, and scattered by a lot.
+                let felt = Vector3::z() * (f64::from(i) * 2.0) + vector(k) * 3.0;
+                let felt = Rotation::exp(&(vector(case + 3) * 3.0)).act(&felt);
+                let seen = truth.act(&felt) + vector(k + 3) * 0.7;
+                *one = (felt, seen, 1.0 + 0.5 * any(k + 6));
+                let felt = Felt {
+                    micros: 0,
+                    push: felt,
+                    turned: Matrix3::zeros(),
+                    bent: Matrix3::zeros(),
+                };
+                sums.add(&felt, &seen, one.2);
+            }
+            // The known solution, by way of singular values (Kabsch).
+            let weight: f64 = all.iter().map(|one| one.2).sum();
+            let felt = all.iter().map(|one| one.0 * one.2).sum::<Vector3<f64>>() / weight;
+            let seen = all.iter().map(|one| one.1 * one.2).sum::<Vector3<f64>>() / weight;
+            let both = all
+                .iter()
+                .map(|one| (one.1 - seen) * (one.0 - felt).transpose() * one.2)
+                .sum::<Matrix3<f64>>();
+            let parts = both.svd(true, true);
+            let (u, v) = (parts.u.unwrap(), parts.v_t.unwrap());
+            let mirror = Vector3::new(1.0, 1.0, (u * v).determinant());
+            let best = u * Matrix3::from_diagonal(&mirror) * v;
+            let best = Rotation::from(UnitQuaternion::from_matrix(&best));
+            let (found, _) = sums.solve().unwrap();
+            let off: Vector3<f64> = found.minus(&best);
+            assert!(off.norm() < 1e-4, "{case}: {off}");
+        }
+    }
+
+    #[test]
+    fn offsets_turn_the_result_as_it_thinks() {
+        let place = Geodetic {
+            latitude: 0.6,
+            longitude: 0.0,
+            height: 0.0,
+        };
+        // A body that turns and is pushed, and perfect fixes. Only what it is told about its sensor is wrong.
+        let fly = |gyro_offset: Vector3<f64>, accel_offset: Vector3<f64>| {
+            let sensor = SensorErrors {
+                accel_offset,
+                gyro_offset,
+                ..SensorErrors::none()
+            };
+            let mut aligner = Aligner::<f64>::new(Noise::default(), sensor, Uncertainty::default());
+            let mut now = NavigationState {
+                position: place.to_ecef(),
+                velocity: Vector3::zeros(),
+                orientation: place.level(),
+                sensor: SensorErrors::none(),
+            };
+            let mut sum = Integrator::new();
+            for i in 1..=2000_u32 {
+                let t = f64::from(i) * 0.005;
+                let reading = Imu {
+                    gyro: Vector3::new(0.4 * t.cos(), 0.3 * (1.3 * t).sin(), 0.5),
+                    accel: Vector3::new(3.0 * (0.9 * t).sin(), 2.0 * (1.7 * t).cos(), 9.5),
+                };
+                aligner.add(&reading, 0.005);
+                sum.add(&reading, 0.005);
+                now = now.moved(&sum.take());
+                if i % 40 == 0 {
+                    aligner.receive(&Fix::new(now.position, now.velocity, 1.0, 1.0, 0.1), 0.0);
+                }
+            }
+            let (start, known) = aligner.sums.solve().unwrap();
+            let end = start * aligner.turned;
+            (end, aligner, known.try_inverse().unwrap())
+        };
+        let zero = Vector3::zeros();
+        let (right, aligner, scatter) = fly(zero, zero);
+        for axis in 0..3 {
+            let small = Vector3::ith(axis, 1e-4);
+            // About the axes at the beginning, as inside. The truth is 0, so what it is told is wrong by minus that.
+            let seen = |found: Rotation<f64>| aligner.turned.act(&right.minus(&found)) / 1e-4;
+            let by_gyro = scatter * aligner.sums.by_bent + aligner.felt.turned;
+            let off = seen(fly(small, zero).0) - by_gyro.column(axis);
+            assert!(
+                off.norm() < 0.03 * by_gyro.column(axis).norm(),
+                "{axis}: {off} {by_gyro}"
+            );
+            let by_accel = scatter * aligner.sums.by_turned;
+            let off = seen(fly(zero, small).0) + by_accel.column(axis);
+            assert!(
+                off.norm() < 0.03 * by_accel.norm(),
+                "{axis}: {off} {by_accel}"
+            );
         }
     }
 }

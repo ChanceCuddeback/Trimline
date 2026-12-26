@@ -7,7 +7,7 @@ use postcard_schema::{
 
 use crate::{
     Heading, PlanarPose, Pose, Rotation,
-    body::{Motion, Wrench},
+    body::{BodyState, Wrench},
     pointing::{Target, Tracking},
 };
 
@@ -41,7 +41,7 @@ describe! {
     Pose { position: Numbers<T, 3>, rotation: Rotation<T> }
     Heading { cos: T, sin: T }
     PlanarPose { position: Numbers<T, 2>, heading: Heading<T> }
-    Motion { pose: Pose<T>, velocity: Numbers<T, 3>, rate: Numbers<T, 3> }
+    BodyState { pose: Pose<T>, velocity: Numbers<T, 3>, rate: Numbers<T, 3> }
     Wrench { force: Numbers<T, 3>, torque: Numbers<T, 3> }
     Target { rotation: Rotation<T>, rate: Numbers<T, 3>, acceleration: Numbers<T, 3> }
     Tracking { target: Target<T>, rotation: Rotation<T>, rate: Numbers<T, 3> }

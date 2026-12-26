@@ -46,6 +46,9 @@ use crate::{
 /// It is a unit quaternion, and each product corrects its length. So rounding does not add up to something that is no
 /// rotation. In `f32`, results are off by about 2e-7 rad.
 ///
+/// `==` compares the four numbers, and not where they lead. A rotation can be stored in two ways, with opposite signs, and rounding makes a difference too.
+/// To see whether two are close, use the length of `a.minus(&b)`, which is the angle between them.
+///
 /// With the feature `serde`, reading one fails if it is none, such as four zeros.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

@@ -11,14 +11,17 @@
 //! let mut planner = AStar::new(room.inflated(0.25));
 //!
 //! let query = Query { from: Vector2::new(1.0, 1.0), to: Vector2::new(3.0, 1.0) };
-//! let route = planner.step(&query, Elapsed::seconds(0.0)).ok_or("there is no way")?;
+//! let Some(route) = planner.step(&query, Elapsed::seconds(0.0)) else {
+//!     // The start or the goal is blocked, or nothing connects them.
+//!     panic!("{:?}", planner.problem());
+//! };
 //! assert!(route.is_complete);
 //!
 //! // Fewer and longer legs, and then something that a robot can follow.
 //! let points = shorten(planner.grid(), &route.points);
-//! let path = Path::<_, 16>::through(&points, 0.1).ok_or("no room for the bends")?;
+//! let path = Path::<_, 16>::through(&points, 0.1)?;
 //! assert!(path.length() < route.length);
-//! # Ok::<(), &str>(())
+//! # Ok::<(), trimline::guidance::PathError>(())
 //! ```
 //!
 //! # Which one
@@ -68,6 +71,25 @@ pub struct Route<X, T> {
     pub length: T,
     /// Whether it leads to the goal. If not, it ends at the closest place that was found so far.
     pub is_complete: bool,
+}
+
+/// Why a planner has no [`Route`]. Ask [`AStar::problem`] or [`RrtStar::problem`].
+#[derive(thiserror::Error, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum NoWay {
+    /// The start is blocked or outside. On an [inflated](Grid::inflated) grid, that happens to a robot that got a bit too close to a wall. Move it away first.
+    #[error("the start is blocked or outside")]
+    StartBlocked,
+    /// The goal is blocked or outside.
+    #[error("the goal is blocked or outside")]
+    GoalBlocked,
+    /// Both are free, but no way connects them.
+    #[error("no way leads to the goal")]
+    Unreachable,
+    /// The time or a distance is not a number.
+    #[error("a number makes no sense")]
+    Nonsense,
 }
 
 /// Something that a planner can look for a way in.

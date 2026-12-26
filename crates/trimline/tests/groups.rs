@@ -182,6 +182,24 @@ fn it_takes_the_short_way() {
 }
 
 #[test]
+fn small_steps_stay_exact_far_away() {
+    // 20 km from the middle of the world, `f32` has steps of 2 mm. The difference between two such places is exact.
+    let turned = Heading::exp(0.7_f32);
+    let (a, b) = (
+        Vector2::new(20_000.0, -15_000.0),
+        Vector2::new(20_000.01, -15_000.02_f32),
+    );
+    let step = PlanarPose::new(b, turned).minus(&PlanarPose::new(a, turned));
+    let known = (b - a).cast::<f64>();
+    assert!((f64::from(step.xy().norm()) - known.norm()).abs() < 1e-7);
+
+    let (a, b) = (a.push(100.0), b.push(100.0));
+    let turned = Rotation::exp(&Vector3::new(0.7_f32, 0.4, -1.0));
+    let step = Pose::new(b, turned).minus(&Pose::new(a, turned));
+    assert!((f64::from(step.fixed_rows::<3>(0).norm()) - known.norm()).abs() < 1e-7);
+}
+
+#[test]
 fn rounding_does_not_add_up() {
     let mut rng = Rng(8);
     let mut x = Rotation::<f32>::identity();

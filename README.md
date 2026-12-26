@@ -10,7 +10,8 @@ It belongs to a family of libraries:
   guidance and planning.
 - **[Surf](https://github.com/ChanceCuddeback/Surf)** runs both on real hardware, and moves the data.
 
-> **Status:** just begun. The API will change, and it has not run on real hardware yet.
+> **Status:** just begun. The API will change, and it has not run on real hardware yet. Navigation is still missing: it knows how something is
+> turned, but nothing in here works out where it is from satellites, wheels or cameras.
 
 ## Where things are
 
@@ -28,12 +29,12 @@ It belongs to a family of libraries:
 # There is no version yet, so this is the latest one.
 trimline = { git = "https://github.com/ChanceCuddeback/Trimline" }
 # Filters and controllers for any system. It is also in Trimline, as `trimline::skeg`.
-skeg = { git = "https://github.com/ChanceCuddeback/Skeg", tag = "v0.1.0" }
+skeg = { git = "https://github.com/ChanceCuddeback/Skeg", rev = "8c535e1b6752038e348a633656eb6875377916c4" }
 # To run it on hardware. You import it as `surf`.
-crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", tag = "v0.1.0" }
+crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "8eda9dc63ff7c96d585bb2624e3b5182d7c828e3" }
 ```
 
-Take exactly these tags of Skeg and Surf. With others, Rust sees two different versions of Skeg, and the libraries do not recognize each other's types.
+Take exactly these versions of Skeg and Surf, until their 0.1.1 has a tag. With others, Rust sees two different versions of Skeg, and the libraries do not recognize each other's types.
 
 The simulator goes into a package of its own, because of its [clock](sim/README.md#what-to-look-out-for):
 

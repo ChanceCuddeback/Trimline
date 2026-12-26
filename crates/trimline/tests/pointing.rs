@@ -15,7 +15,7 @@ use skeg::{
 };
 use trimline::{
     Manifold, Pose, Rotation,
-    body::{Body, Motion, Wrench},
+    body::{Body, BodyState, Wrench},
     nalgebra::{self, Matrix3, SVector, Vector3},
     pointing::{Pointing, Slew, Target, Tracking, aim},
 };
@@ -28,11 +28,11 @@ fn inertia() -> Matrix3<f64> {
     (inertia + inertia.transpose()) / 2.0
 }
 
-fn resting(rotation: Rotation<f64>) -> Motion<f64> {
-    Motion::at_rest(Pose::new(Vector3::zeros(), rotation))
+fn resting(rotation: Rotation<f64>) -> BodyState<f64> {
+    BodyState::at_rest(Pose::new(Vector3::zeros(), rotation))
 }
 
-fn tracking(target: Target<f64>, motion: &Motion<f64>) -> Tracking<f64> {
+fn tracking(target: Target<f64>, motion: &BodyState<f64>) -> Tracking<f64> {
     Tracking {
         target,
         rotation: motion.pose.rotation,
@@ -46,11 +46,11 @@ const DT: f64 = 0.001;
 fn follow(
     control: &Pointing<f64>,
     truth: &Body<f64>,
-    mut motion: Motion<f64>,
+    mut motion: BodyState<f64>,
     seconds: f64,
-    target: impl Fn(f64, &Motion<f64>) -> Target<f64>,
-    mut each: impl FnMut(f64, &Motion<f64>, &Vector3<f64>),
-) -> Motion<f64> {
+    target: impl Fn(f64, &BodyState<f64>) -> Target<f64>,
+    mut each: impl FnMut(f64, &BodyState<f64>, &Vector3<f64>),
+) -> BodyState<f64> {
     for i in 0..(seconds / DT).round() as u32 {
         let t = f64::from(i) * DT;
         let input = tracking(target(t, &motion), &motion);
@@ -358,7 +358,7 @@ fn a_single_axis_points_and_the_rest_does_not_matter() {
             rng.vector::<3>(1.0)
         };
         let size = start.act(&axis).angle(&direction);
-        let aimed = |motion: &Motion<f64>| {
+        let aimed = |motion: &BodyState<f64>| {
             Target::at_rest(aim(&motion.pose.rotation, &axis, &direction).unwrap())
         };
         let end = follow(
@@ -519,9 +519,9 @@ struct Turn;
 impl<S: Real> Task<S, 6, 3> for Turn {
     fn next<T: Number<S>>(&self, x: &SVector<T, 6>, torque: &Vector3<T>) -> SVector<T, 6> {
         let body = Body::<S>::new(S::one(), nalgebra::convert(inertia()));
-        let motion = Motion {
+        let motion = BodyState {
             rate: x.fixed_rows::<3>(3).into_owned(),
-            ..Motion::at_rest(Pose::new(
+            ..BodyState::at_rest(Pose::new(
                 Vector3::from_element(T::zero()),
                 Rotation::exp(&x.fixed_rows::<3>(0).into_owned()),
             ))

@@ -13,8 +13,8 @@ use cortex_m_semihosting::{
 use trimline::{
     Heading, Manifold, PlanarPose, Pose, Rotation,
     attitude::{AttitudeFilter, Noise},
-    body::{Body, Motion, Wrench},
-    guidance::{LineFollower, Pace, Path, PathFollower},
+    body::{Body, BodyState, Wrench},
+    guidance::{LegFollower, Pace, Path, PathFollower},
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
     pointing::{Pointing, Slew, Target, Tracking, aim},
@@ -34,13 +34,16 @@ fn panic(info: &PanicInfo) -> ! {
 /// The emulated processor takes 32 ns for each instruction, and its timer counts with 25 MHz. So a count is
 /// 1.25 instructions.
 fn cost<T>(what: &str, mut work: impl FnMut(usize) -> T) {
-    let mut total = 0;
+    let (mut total, mut most) = (0, 0);
     for i in 0..64 {
         let start = SYST::get_current();
         black_box(work(black_box(i)));
-        total += (start.wrapping_sub(SYST::get_current())) & 0x00FF_FFFF;
+        let count = (start.wrapping_sub(SYST::get_current())) & 0x00FF_FFFF;
+        total += count;
+        most = most.max(count);
     }
-    hprintln!("{:>7} instructions: {}", total * 10 / 8 / 64, what);
+    let (usual, most) = (total * 10 / 8 / 64, most * 10 / 8);
+    hprintln!("{:>7} instructions, {:>7} at most: {}", usual, most, what);
 }
 
 #[entry]
@@ -90,7 +93,15 @@ fn main() -> ! {
 
     hprintln!("AttitudeFilter");
     let mut filter = AttitudeFilter::new(Noise::default());
-    cost("step", |i| {
+    // So that it has noticed that the board lies still, and learns from that.
+    let still = Imu::from_dps_and_g([0.0; 3], [0.1, 0.0, 1.0]);
+    for _ in 0..200 {
+        filter.step(&still, Elapsed::seconds(0.005));
+    }
+    cost("step, at rest", |_| {
+        filter.step(&still, Elapsed::seconds(0.005))
+    });
+    cost("step, in motion", |i| {
         let gyro = [turns[i].x, turns[i].y, turns[i].z];
         filter.step(
             &Imu::from_dps_and_g(gyro, [0.1, 0.0, 1.0]),
@@ -160,8 +171,8 @@ fn guidance(places: &[Vector3<f32>; 64]) {
     cost("PathFollower::step, 3 parts", |i| {
         follower.step(&near[i], time)
     });
-    let mut follower = LineFollower::new(origin, places[63], pace);
-    cost("LineFollower::step", |i| {
+    let mut follower = LegFollower::new(origin, places[63], pace);
+    cost("LegFollower::step", |i| {
         follower.step(&ends[i].position, time)
     });
 }
@@ -169,7 +180,7 @@ fn guidance(places: &[Vector3<f32>; 64]) {
 /// Rigid bodies, and the control of how they are turned.
 fn bodies(turns: &[Vector3<f32>; 64], poses: &[Pose<f32>; 64]) {
     let inertia = Matrix3::new(0.03, 0.001, 0.0, 0.001, 0.02, 0.002, 0.0, 0.002, 0.045);
-    let motions: [Motion<f32>; 64] = core::array::from_fn(|i| Motion {
+    let motions: [BodyState<f32>; 64] = core::array::from_fn(|i| BodyState {
         pose: poses[i],
         velocity: turns[63 - i],
         rate: turns[i],

@@ -48,6 +48,7 @@ On the ground, the curvature of the path and the turning of the aim get added in
 `AStar` measures lengths in whole numbers, with 239 / 169 in place of √2. So the order of the search is the same everywhere, and the result is
 within 0.001 % of the shortest way over middles of cells. Only the first and the last leg get rounded, because they go to the real start and goal: by up to 2 % of a cell for both. `RrtStar` has its own random numbers from a seed, so that a recording gives the same result again. Its neighbors are the closest ones by
 count and not by distance, because then it does not have to know the volume or the number of dimensions of the space.
+
 ## A body steps in the turn vector of each step (December 2026)
 
 `Body::step` uses the `rk4` of Skeg for the position, the velocity, the turning rate, and the turn vector since the start of the step. Only at the end, that vector
@@ -73,3 +74,35 @@ the workspace for two reasons: it needs a library in C, which nobody who only wa
 a real one.
 
 What it found at once: the attitude filter needs 5 s at rest for its best accuracy, and not 1 s, as its docs said. Our own simulated worlds had rested for 5 s, so nobody noticed.
+
+## The attitude filter averages before it corrects (December 2026)
+
+A critical review found that the first version got lost in ordinary situations. What changed, with the largest or typical error of the tilt before and after:
+
+| Situation | Before | Now |
+|---|---|---|
+| lying still at a tilt, in `f32` | lost in 18 of 20 cases | 0.05° |
+| vibration of 5 m/s² at 100 Hz | 4.6° | 0.03° |
+| a minute after a long bend | 11.6°, and it claimed 0.25° | 0.01° |
+| the gyroscope's offset has changed by 4 °/s, after 90 s of rest | stays wrong | 0.01° |
+
+- **It carries the square root of its covariance,** as all filters of Skeg do since 0.1.1. The yaw becomes very uncertain, because nothing shows it. At a tilt, that is in the same
+  numbers as the angles that are known well, and `f32` does not have enough digits for both.
+- **It averages the accelerometer over 0.1 s,** turned along with the device, and corrects once with that. It used to correct with every reading and to count each for less. That does not
+  let vibration cancel out, and it made a single reading decide whether the device is still.
+- **Rest teaches the offsets of all three axes,** because something that lies still does not turn. The price is that something that turns steadily and slowly must not count as still.
+  [`Noise::rest`](../crates/trimline/src/attitude.rs) says how sure that is, and infinity turns it off.
+- **A minute of rest that contradicts what it knows makes it learn anew.** Shorter ones can be a bend.
+
+What stays is what nobody can see from inside: a steady push looks like a tilt.
+
+## The state of a body has its position along the world (December 2026)
+
+A step of a `BodyState` moves the position along the axes of the world, although one of a `Pose` moves along those of the body. With steps of a pose, a filter that sees only positions
+believes that these tell something about how the body is turned, and becomes sure of a heading that it cannot know. (That is a known weakness of extended Kalman filters for `SE(3)`:
+their linear equations depend on the present guess.) A pose is right for what is measured from the body.
+
+## Navigation comes later (December 2026)
+
+Working out where something is needs a filter for position, velocity, attitude and the offsets of two sensors, with delays and outliers of satellites and cameras. That is a project of
+its own, with tests of its own, and what is in here does not need it. Until then, a program can build a filter from `BodyState` and Skeg's `Kalman`.

@@ -7,7 +7,7 @@ use skeg::{
     real::{Real, real},
 };
 
-use super::{Query, Route, Space};
+use super::{NoWay, Query, Route, Space};
 
 /// Finds a way through any [`Space`] by trying random places.
 ///
@@ -18,7 +18,7 @@ use super::{Query, Route, Space};
 ///
 /// It takes the same random numbers for each query, so that the same query gives the same way. For another try, take another seed.
 ///
-/// [`begin`](Anytime::begin) says `false` if the start or the goal is blocked. Then each portion tries one place. Its work is limited by the number of places so far: it
+/// [`begin`](Anytime::begin) says `false` if the start or the goal is blocked, and [`problem`](Self::problem) which one. Then each portion tries one place. Its work is limited by the number of places so far: it
 /// measures the distance to and from all of them, and checks a few dozen legs. A [`Route`] that is not complete does not mean that there is no way.
 #[derive(Clone, Debug)]
 #[doc(alias = "sampling")]
@@ -33,6 +33,7 @@ pub struct RrtStar<P: Space> {
     /// Places that see the goal, and how far it is.
     exits: Vec<(usize, P::Scalar)>,
     goal: Option<P::State>,
+    problem: Option<NoWay>,
     tried: usize,
     /// Only to save allocations.
     near: Vec<(P::Scalar, usize)>,
@@ -74,10 +75,17 @@ impl<P: Space> RrtStar<P> {
             tree: Vec::new(),
             exits: Vec::new(),
             goal: None,
+            problem: None,
             tried: 0,
             near: Vec::new(),
             changed: Vec::new(),
         }
+    }
+
+    /// Why the last search could not even start. `None` if it did. It never says [`Unreachable`](NoWay::Unreachable), because it cannot know that.
+    #[must_use]
+    pub const fn problem(&self) -> Option<NoWay> {
+        self.problem
     }
 
     /// The space.
@@ -260,11 +268,16 @@ impl<P: Space> Anytime for RrtStar<P> {
         self.goal = None;
         let Query { from, to } = input;
         let distance = self.space.distance(from, to);
-        let is_valid = time.is_valid()
-            && FloatCore::is_finite(distance)
-            && self.space.is_clear(from, from)
-            && self.space.is_clear(to, to);
-        if !is_valid {
+        self.problem = if !(time.is_valid() && FloatCore::is_finite(distance)) {
+            Some(NoWay::Nonsense)
+        } else if !self.space.is_clear(from, from) {
+            Some(NoWay::StartBlocked)
+        } else if !self.space.is_clear(to, to) {
+            Some(NoWay::GoalBlocked)
+        } else {
+            None
+        };
+        if self.problem.is_some() {
             return false;
         }
         self.random = Random(self.seed);

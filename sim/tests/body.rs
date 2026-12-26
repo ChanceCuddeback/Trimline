@@ -4,7 +4,7 @@ use trimline_sim::{
     Body, Simulation,
     trimline::{
         Manifold, Pose, Rotation,
-        body::{self, Motion, Wrench},
+        body::{self, BodyState, Wrench},
         imu::GRAVITY,
         nalgebra::{Matrix3, Vector3},
         pointing::{Pointing, Slew, Tracking},
@@ -31,22 +31,12 @@ fn inertia() -> Matrix3<f64> {
     )
 }
 
-fn motion(world: &mut Simulation, body: Body) -> Motion<f64> {
-    Motion {
+fn motion(world: &mut Simulation, body: Body) -> BodyState<f64> {
+    BodyState {
         pose: world.pose(body),
         velocity: world.velocity(body),
         rate: world.rate(body),
     }
-}
-
-/// Along the axes of the body, which is how Trimline has it.
-fn push(world: &mut Simulation, body: Body, wrench: &Wrench<f64>) {
-    let turned = world.pose(body).rotation;
-    world.push(
-        body,
-        &turned.act(&wrench.force),
-        &turned.act(&wrench.torque),
-    );
 }
 
 #[test]
@@ -54,7 +44,7 @@ fn both_agree_on_how_a_body_tumbles() {
     let mut world = Simulation::from_xml(WORLD).unwrap();
     let there = world.body("body").unwrap();
     let here = body::Body::new(1.5, inertia()).with_gravity(Vector3::new(0.0, 0.0, -GRAVITY));
-    let start = Motion {
+    let start = BodyState {
         pose: Pose::new(
             Vector3::new(1.0, 2.0, 3.0),
             Rotation::exp(&Vector3::new(0.5, -1.0, 0.2)),
@@ -75,7 +65,7 @@ fn both_agree_on_how_a_body_tumbles() {
             force: Vector3::new(time.sin(), 0.5, 2.0),
             torque: Vector3::new(0.02, 0.03 * (3.0 * time).cos(), -0.01),
         };
-        push(&mut world, there, &wrench);
+        world.push(there, &wrench);
         world.step();
         let turned = mine.pose.rotation;
         mine = here.step(&mine, world.time_step(), |motion| {
@@ -121,7 +111,7 @@ fn pointing_turns_a_simulated_body_along_a_slew() {
             })
             .unwrap();
         let force = zero;
-        push(&mut world, body, &Wrench { force, torque });
+        world.push(body, &Wrench { force, torque });
         world.step();
         time = world.time();
     }

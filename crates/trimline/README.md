@@ -19,7 +19,7 @@ assert!((step[0] - 1.0).abs() < 1e-6 && step.fixed_rows::<3>(3).norm() < 1e-6);
 It adds to [Skeg](https://github.com/ChanceCuddeback/Skeg), which has filters and controllers for any system.
 [Surf](https://github.com/ChanceCuddeback/Surf) runs both on real hardware.
 
-> **Status:** just begun. The API will change.
+> **Status:** just begun. The API will change. There is no navigation yet: nothing in here works out where something is.
 
 ## What is in it
 
@@ -42,7 +42,7 @@ Then there are modules:
 | `body` | a rigid body: how forces and torques move something with a mass and an inertia, for simulations, planners and filters |
 | `pointing` | control of how a body is turned (`Pointing`), where one of its axes points (`aim`), and smooth large turns (`Slew`) |
 | `trajectory` | where to be at which time: straight lines with limits for speed, acceleration and jerk, and smooth ways between two motions |
-| `guidance` | paths of straight lines and arcs, the shortest path for a car, and followers for robots on the ground (`PathFollower`) and in the air (`LineFollower`) |
+| `guidance` | paths of straight lines and arcs, the shortest path for a car, and followers for robots on the ground (`PathFollower`) and in the air (`LegFollower`) |
 | `planning` | ways around obstacles, on a map (`AStar`) or in any space (`RrtStar`). It needs a heap, so turn on the feature `alloc`. |
 
 The followers and planners are controllers of Skeg. So Surf can run them, and a planner can work in small portions next to something urgent.

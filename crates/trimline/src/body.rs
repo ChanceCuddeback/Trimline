@@ -1,7 +1,7 @@
 //! A rigid body: how forces and torques move something that does not bend.
 //!
 //! ```
-//! use trimline::{Pose, body::{Body, Motion, Wrench}, nalgebra::{Matrix3, Vector3}};
+//! use trimline::{Pose, body::{Body, BodyState, Wrench}, nalgebra::{Matrix3, Vector3}};
 //!
 //! // A drone of 1.2 kg in gravity. z points up.
 //! let inertia = Matrix3::from_diagonal(&Vector3::new(0.012, 0.013, 0.021));
@@ -9,7 +9,7 @@
 //!
 //! // Its propellers push a bit more than it weighs, for a second.
 //! let push = Wrench { force: Vector3::new(0.0, 0.0, 1.2 * 10.81), torque: Vector3::zeros() };
-//! let mut motion = Motion::at_rest(Pose::identity());
+//! let mut motion = BodyState::at_rest(Pose::identity());
 //! for _ in 0..100 {
 //!     motion = drone.step(&motion, 0.01, |_| push);
 //! }
@@ -21,8 +21,8 @@
 //!
 //! | Quantity | Along the axes of | Unit |
 //! |---|---|---|
-//! | [position](Pose::position), [velocity](Motion::velocity), [gravity](Body::with_gravity) | the world | m, m/s, m/s² |
-//! | [turning rate](Motion::rate), [force, torque](Wrench), [inertia](Body::new) | the body | rad/s, N, N m, kg m² |
+//! | [position](Pose::position), [velocity](BodyState::velocity), [gravity](Body::with_gravity) | the world | m, m/s, m/s² |
+//! | [turning rate](BodyState::rate), [force, torque](Wrench), [inertia](Body::new) | the body | rad/s, N, N m, kg m² |
 //!
 //! The position is that of the center of mass. Inertia and torque are about it as well. A force that acts at another point `r`, along the
 //! axes of the body, also makes a torque: `r.cross(&force)`.
@@ -36,7 +36,7 @@
 //! # What does not work
 //!
 //! There are no contacts and no joints, and nothing bends. That is for a simulator. Forces of the air, springs and motors are
-//! up to you: work them out from the [`Motion`].
+//! up to you: work them out from the [`BodyState`].
 
 use nalgebra::{Matrix3, SMatrix, SVector, Vector3};
 use num_traits::float::FloatCore;
@@ -53,8 +53,11 @@ use crate::{Pose, Rotation, Scalar, series::cross};
 ///
 /// # Steps
 ///
-/// A step has 12 numbers: the 6 of the [pose](Pose#steps), then the change of the velocity along the axes of the world, and that of the turning
-/// rate along those of the body.
+/// A step has 12 numbers, 3 each: the change of the position along the axes of the **world** in m, a turn about those of the **body** in rad, the change of the
+/// velocity along those of the world, and that of the turning rate about those of the body.
+///
+/// So the position does not depend on the turn, unlike in a step of a [`Pose`]. That is what a filter needs which only sees positions at first, see
+/// [there](Pose#in-a-filter).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -64,7 +67,7 @@ use crate::{Pose, Rotation, Scalar, series::cross};
         deserialize = "T: Real + serde::Deserialize<'de>"
     ))
 )]
-pub struct Motion<T> {
+pub struct BodyState<T> {
     /// Where the center of mass is, and how the body is turned.
     pub pose: Pose<T>,
     /// How fast the center of mass moves, along the axes of the **world**, in m/s.
@@ -73,7 +76,7 @@ pub struct Motion<T> {
     pub rate: Vector3<T>,
 }
 
-impl<T: Scalar> Motion<T> {
+impl<T: Scalar> BodyState<T> {
     /// It neither moves nor turns.
     #[must_use]
     pub fn at_rest(pose: Pose<T>) -> Self {
@@ -86,19 +89,20 @@ impl<T: Scalar> Motion<T> {
 }
 
 /// The same as pairs, which know how to be a [`Manifold`].
-type Pairs<T> = Pair<Pair<Pose<T>, 6, Vector3<T>, 3>, 9, Vector3<T>, 3>;
+type Pairs<T> = Pair<Pair<Pair<Vector3<T>, 3, Rotation<T>, 3>, 6, Vector3<T>, 3>, 9, Vector3<T>, 3>;
 
-impl<T: Copy> Motion<T> {
+impl<T: Copy> BodyState<T> {
     const fn pairs(&self) -> Pairs<T> {
-        Pair(Pair(self.pose, self.velocity), self.rate)
+        let place = Pair(self.pose.position, self.pose.rotation);
+        Pair(Pair(place, self.velocity), self.rate)
     }
 }
 
-impl<T: Real> Manifold<T, 12> for Motion<T> {
+impl<T: Real> Manifold<T, 12> for BodyState<T> {
     fn plus(&self, step: &SVector<T, 12>) -> Self {
-        let Pair(Pair(pose, velocity), rate) = self.pairs().plus(step);
+        let Pair(Pair(Pair(position, rotation), velocity), rate) = self.pairs().plus(step);
         Self {
-            pose,
+            pose: Pose::new(position, rotation),
             velocity,
             rate,
         }
@@ -197,14 +201,14 @@ impl<S: Real> Body<S> {
     #[must_use]
     pub fn step<T: Number<S>>(
         &self,
-        motion: &Motion<T>,
+        motion: &BodyState<T>,
         seconds: S,
-        wrench: impl Fn(&Motion<T>) -> Wrench<T>,
-    ) -> Motion<T> {
+        wrench: impl Fn(&BodyState<T>) -> Wrench<T>,
+    ) -> BodyState<T> {
         // The changes since the start: position, turn, velocity, turning rate.
         let there = |change: &SVector<T, 12>| {
             let [moved, turn, faster, spun] = parts(change);
-            Motion {
+            BodyState {
                 pose: Pose::new(
                     motion.pose.position + moved,
                     motion.pose.rotation * Rotation::exp(&turn),

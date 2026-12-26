@@ -153,6 +153,9 @@ impl<T: Real> Manifold<T, 1> for Heading<T> {
 ///
 /// A step has 3 numbers: movements ahead and to the left in m, and a turn to the left in rad. All happen at the same time, so it is an
 /// arc. For a robot with wheels, that is exactly what its wheel sensors measure.
+///
+/// **In a filter with a sensor that measures the position alone,** such as a satellite receiver, use a [`Pair`](skeg::manifold::Pair) of a vector and a [`Heading`]
+/// as the state, and not this. [`Pose`](crate::Pose#in-a-filter) tells why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(

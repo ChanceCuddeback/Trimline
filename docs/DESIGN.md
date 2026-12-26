@@ -125,4 +125,21 @@ turns by 15° per hour, and they are off by more than 100° per hour.
 
 **How it was checked.** The drives and the sizes of all errors come from the software for the book of Groves. They are motions, so the tests make the readings from them. The filter that it is compared with is
 written anew from his equations. On the same readings, it agrees with his own program to 0.003 mm over four runs, and one of them is a test. Drones come from formulas, where everything is known. Over 20 flights, the squared error compared to what the filter claims is 0.97,
-and 1 is perfect. **It has not seen a recording of a real flight yet.**
+and 1 is perfect.
+
+## Navigation is judged by recorded flights (December 2026)
+
+Simulated sensors only have the errors that somebody thought of. So `trimline-lab` flies the algorithms through 36 recordings of a racing drone. [Its README](../crates/trimline-lab/README.md) has the method and the results.
+
+- **The data is "Race Against the Machine" of the TII in Abu Dhabi.** It has a motion sensor with 500 readings per second in an ordinary flight controller, cameras that see the drone to within a millimeter, up to 21 m/s, and a license that allows to pass flights on (CC BY 4.0).
+  The well-known sets from Zurich fit less. The one of a drone above the streets (Zurich Urban MAV) has a real receiver, but its motion sensor is listed with only 10 readings per second. EuRoC is slow, and has no receiver either.
+- **The receiver is made up,** because the drone flies in a hall. Its errors last for minutes, as those of real ones. No filter can take them away, so the results with a cheap receiver say little about the filter. Those with a precise one, and above all those
+  without satellites, say more.
+- **CEP and RMS are both reported.** The CEP says what is usual, and the RMS and the CEP95 punish rare large errors. They are counted, and not worked out from each other.
+- **Settings are chosen on the odd flights, and reported on the even ones.** Otherwise, the report would praise what it was tuned for.
+- **Differences count over whole flights.** Samples of one flight are not independent. The interval comes from drawing flights anew, with both algorithms on the same flights.
+
+What it showed at once: the default noise was that of a datasheet, and far too small. The filter was hundreds of times more certain than it should have been, its tilt was off by 5° instead of 1°, and its positions by twice as much. In the simulations, everything was fine.
+Now the default is for real sensors, and the simulations say what theirs is.
+
+The flight controller also filters its accelerometer at about 10 Hz, and so hides fast pushes. To undo that makes the velocity better, but whether the drift without satellites gets smaller is not proven with these flights. So it stays in `trimline-lab` for now.

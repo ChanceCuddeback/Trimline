@@ -1,0 +1,97 @@
+//! One real flight that CI can afford. If a change makes navigation clearly worse, one of these fails.
+
+use std::path::Path;
+
+use trimline_lab::{
+    lineup::{
+        ALIGNED, CHEAP, DATASHEET, FIFTEEN, OUTAGE, PRECISE, RECEIVER, TWENTY_SEVEN, UNFILTERED,
+    },
+    receiver::Receiver,
+    recording::{Error, Recording},
+    score::Score,
+    trial::{Candidate, Scenario, fly},
+};
+
+fn flight() -> Recording {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    Recording::read(&folder, "flight-14a-trackRATM").unwrap()
+}
+
+fn score(recording: &Recording, scenario: &Scenario, candidate: &Candidate) -> Score {
+    let outcomes: Vec<_> = (0..10)
+        .map(|seed| fly(recording, scenario, candidate, seed))
+        .collect();
+    for outcome in &outcomes {
+        assert!(
+            outcome.ready.is_some() && outcome.lost == 0,
+            "{}",
+            candidate.name
+        );
+    }
+    let score = Score::of(outcomes.iter().flat_map(|outcome| &outcome.samples));
+    println!("{}, {}: {score:.3?}", scenario.name, candidate.name);
+    score
+}
+
+#[test]
+fn sensor_and_cameras_fit_together() {
+    let quality = flight().quality;
+    println!("{quality:?}");
+    // Gravity in Abu Dhabi, a level floor, and a sensor that sits in the middle of the drone.
+    assert!((quality.gravity - 9.79).abs() < 0.2);
+    assert!(quality.slope.to_degrees() < 1.0 && quality.arm.norm() < 0.05);
+    assert!(quality.rate_left < 0.15 && quality.push_left < 0.3);
+    let missing = Recording::read(Path::new("nowhere"), "flight");
+    assert!(matches!(missing, Err(Error::File { .. })));
+}
+
+#[test]
+fn the_trial_itself_adds_no_errors() {
+    // A perfect receiver that is never late, and an algorithm that only repeats what it says.
+    let perfect = Scenario {
+        receiver: Receiver {
+            rate: 500.0,
+            late: 0.0,
+            scatter: [1e-9; 2],
+            wander: [1e-9; 2],
+            memory: 1.0,
+            speed: [1e-9; 2],
+        },
+        ..PRECISE
+    };
+    let score = score(&flight(), &perfect, &RECEIVER);
+    // A reading later, at up to 21 m/s and 5 g.
+    assert!(score.cep95 < 0.005 && score.velocity_rms < 0.2, "{score:?}");
+}
+
+#[test]
+fn navigation_stays_as_good_as_it_is() {
+    let flight = flight();
+    let precise = score(&flight, &PRECISE, &TWENTY_SEVEN);
+    assert!(precise.cep < 0.035 && precise.cep95 < 0.15 && precise.velocity_rms < 0.4);
+    assert!(precise.tilt_rms < 2.0 && precise.heading_rms < 7.0);
+    let cheap = score(&flight, &CHEAP, &TWENTY_SEVEN);
+    let receiver = score(&flight, &CHEAP, &RECEIVER);
+    assert!(cheap.cep < receiver.cep && cheap.velocity_rms < 0.2 * receiver.velocity_rms);
+    let drift = score(&flight, &OUTAGE, &TWENTY_SEVEN);
+    assert!(drift.cep < 5.0 && drift.velocity_rms < 3.0);
+    // And it knows how far off it is: neither much more nor much less than it claims.
+    for claimed in [precise.claimed, drift.claimed] {
+        assert!(claimed.iter().all(|x| (0.1..6.0).contains(x)), "{claimed}");
+    }
+    score(&flight, &PRECISE, &FIFTEEN);
+    let aligned = score(&flight, &PRECISE, &ALIGNED);
+    assert!(aligned.cep < 0.035 && aligned.heading_rms < 7.0);
+}
+
+#[test]
+fn the_figures_tell_good_from_bad() {
+    let flight = flight();
+    // Too much trust in the sensor makes the filter sure of what is wrong.
+    let honest = score(&flight, &PRECISE, &TWENTY_SEVEN);
+    let sure = score(&flight, &PRECISE, &DATASHEET);
+    assert!(sure.claimed.y > 20.0 * honest.claimed.y);
+    // In a fast flight like this one, the filter of the accelerometer matters.
+    let sharp = score(&flight, &PRECISE, &UNFILTERED);
+    assert!(sharp.velocity_rms < 0.8 * honest.velocity_rms);
+}

@@ -63,16 +63,19 @@
 //!
 //! # How exact it is
 //!
-//! In simulations of a drone that flies around with up to 10 m/s, with a cheap sensor that nobody calibrated, and a receiver that is off by 1.5 m to each side and by 3 m in height, five times per second:
+//! On 18 recorded flights of a racing drone with up to 21 m/s, with a motion sensor and a truth that are real, and a receiver that is made up:
 //!
-//! | | Typical error after 30 s |
-//! |---|---|
-//! | position | 0.4 m |
-//! | velocity | 0.08 m/s |
-//! | tilt and heading together | 0.35° |
-//! | position after 20 s without satellites | 7 m |
+//! | | Half of all positions are within (CEP) | 95 % are within | RMS of the velocity | Tilt | Heading |
+//! |---|---|---|---|---|---|
+//! | cheap receiver | 1.5 m | 2.8 m | 0.33 m/s | 0.8° | 1.6° |
+//! | receiver with corrections (RTK) | 0.02 m | 0.08 m | 0.27 m/s | 0.9° | 1.3° |
+//! | the same, after 5 s without satellites | 1.7 m | 6.3 m | 1.7 m/s | 1.4° | 1.9° |
 //!
-//! It claims just that. A real receiver is worse, because its errors last, see below.
+//! With a cheap receiver, the position is hardly better than what the receiver says, because its errors last for longer than the flight. What the filter adds is the velocity, the orientation, and a position for every moment.
+//! The crate `trimline-lab` in the repository has the method, all figures, and what you need to judge your own algorithm in the same way.
+//!
+//! In simulations, where the sensor scatters as little as its datasheet says and nothing filters it, all of that is better: a tilt and heading of 0.35°, and 7 m after 20 s without satellites. The angles and times
+//! under [How to begin](#how-to-begin) are from there too.
 //!
 //! # What it costs
 //!
@@ -116,7 +119,8 @@ use crate::{Rotation, imu::Imu, series::cross_matrix, time::micros};
 
 /// How far the motion sensor can be trusted.
 ///
-/// The [default](Self::default) suits the cheap chips of small drones. It is a few times more than what their datasheets say, because of vibration.
+/// The [default](Self::default) comes from recorded flights of a racing drone with an ordinary flight controller (Betaflight). It is ten to thirty times more than what datasheets say, because there is more than the noise of the chip: vibration,
+/// clocks that do not quite fit, and filters of the flight controller, which hold back what really pushes. With the figures of a datasheet, the filter believes itself far too much, and gets worse. If your sensor is mounted softly and nobody filters it, try less.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Noise<T> {
     /// How much the gyroscope scatters, in rad/s/√Hz. After a second, the angle is off by about this many radians.
@@ -130,11 +134,11 @@ pub struct Noise<T> {
 }
 
 impl<T: Real> Default for Noise<T> {
-    /// 0.0005 rad/s/√Hz, 0.01 m/s²/√Hz, 0.000 02 rad/s²/√Hz and 0.001 m/s³/√Hz.
+    /// 0.005 rad/s/√Hz, 0.3 m/s²/√Hz, 0.000 02 rad/s²/√Hz and 0.001 m/s³/√Hz.
     fn default() -> Self {
         Self {
-            gyro: real(0.000_5),
-            accel: real(0.01),
+            gyro: real(0.005),
+            accel: real(0.3),
             gyro_drift: real(0.000_02),
             accel_drift: real(0.001),
         }

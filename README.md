@@ -17,6 +17,7 @@ It belongs to a family of libraries:
 | Path | What |
 |---|---|
 | [`crates/trimline`](crates/trimline) | the library, for chips and computers |
+| [`crates/trimline-lab`](crates/trimline-lab) | how good navigation is on recorded flights, and how to judge your own |
 | [`boards/emulated`](boards/emulated) | what it costs on a chip |
 | [`sim`](sim) | `trimline-sim`: simulated bodies and sensors with the physics engine MuJoCo, for computers |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | what was decided, and why |

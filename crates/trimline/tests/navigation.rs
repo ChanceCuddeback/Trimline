@@ -417,6 +417,17 @@ const USUAL: Flight = Flight {
 /// Position and speed of a fix, in m to each side, in m upwards and in m/s.
 const FIX: [f64; 3] = [1.5, 3.0, 0.15];
 
+/// How little the sensors in here scatter. The default is for real ones, which scatter more.
+fn quiet<T: Real>() -> Noise<T> {
+    let noise = USUAL.noise;
+    Noise {
+        gyro: number(noise.gyro),
+        accel: number(noise.accel),
+        gyro_drift: number(noise.gyro_drift),
+        accel_drift: number(noise.accel_drift),
+    }
+}
+
 fn number<T: Real>(x: f64) -> T {
     real(x)
 }
@@ -774,7 +785,7 @@ fn standing<const N: usize>(heading: f64) -> (Navigator<f64, N>, Imu<f64>) {
         accel: level.inverse().act(&-gravity(&PLACE.to_ecef())),
     };
     (
-        Navigator::new(Noise::default(), start, &Uncertainty::default()),
+        Navigator::new(quiet(), start, &Uncertainty::default()),
         reading,
     )
 }
@@ -911,9 +922,8 @@ fn it_does_not_matter_how_the_readings_are_split() {
             orientation: start.orientation,
             sensor: SensorErrors::none(),
         };
-        let mut filter =
-            Navigator::<f64, 15>::new(Noise::default(), start, &Uncertainty::default())
-                .with_interval(interval);
+        let mut filter = Navigator::<f64, 15>::new(quiet(), start, &Uncertainty::default())
+            .with_interval(interval);
         let mut last = None;
         for i in 0..20_000 {
             let now = f64::from(i) * 0.001;
@@ -1148,7 +1158,7 @@ fn align(
         let mut rng = Rng(u64::from(seed) * 7919);
         let drone = drone(&mut rng);
         let chip = Chip::new(&mut rng, gyro_offset);
-        let mut aligner = Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known)
+        let mut aligner = Aligner::<f32>::new(quiet(), SensorErrors::none(), chip.known)
             .with_antenna(antenna.map(|x| x as f32))
             .with_limit(limit);
         let found = (1..=8000_u32).find_map(|i| {
@@ -1283,8 +1293,8 @@ fn with_perfect_sensors_it_finds_exactly_the_right_orientation() {
             ..lively
         };
         drone.waves[0][0] = (100_000.0, 0.005, 0.1);
-        let mut aligner = Aligner::<f64>::new(Noise::default(), SensorErrors::none(), perfect)
-            .with_antenna(antenna);
+        let mut aligner =
+            Aligner::<f64>::new(quiet(), SensorErrors::none(), perfect).with_antenna(antenna);
         let mut found = None;
         for i in 1..=2000_u32 {
             let now = f64::from(i) * 0.005;
@@ -1318,7 +1328,7 @@ fn what_it_finds_is_a_good_start() {
         let drone = Drone::lively(&mut rng);
         let chip = Chip::new(&mut rng, 0.000_5);
         let none = Vector3::zeros();
-        let mut aligner = Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known);
+        let mut aligner = Aligner::<f32>::new(quiet(), SensorErrors::none(), chip.known);
         let mut navigator: Option<Navigator<f32, 27>> = None;
         for i in 1..=200 * 40_u32 {
             let now = f64::from(i) * 0.005;
@@ -1348,8 +1358,8 @@ fn what_it_finds_is_a_good_start() {
             } else {
                 assert!(aligner.add(&reading, 0.005));
                 let aligned = fix.and_then(|fix| aligner.receive(&fix, 0.0));
-                navigator = aligned
-                    .map(|start| Navigator::new(Noise::default(), start.state, &start.uncertainty));
+                navigator =
+                    aligned.map(|start| Navigator::new(quiet(), start.state, &start.uncertainty));
             }
         }
     }
@@ -1384,8 +1394,7 @@ fn it_does_not_find_what_nothing_shows() {
             let mut rng = Rng(seed * 7919);
             let drone = drone(&mut rng);
             let chip = Chip::new(&mut rng, 0.000_5);
-            let mut aligner =
-                Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known);
+            let mut aligner = Aligner::<f32>::new(quiet(), SensorErrors::none(), chip.known);
             for i in 1..=200 * 20_u32 {
                 let now = f64::from(i) * 0.005;
                 aligner.add(
@@ -1407,7 +1416,7 @@ fn alignment_ignores_what_makes_no_sense() {
     let drone = Drone::lively(&mut rng);
     let chip = Chip::new(&mut rng, 0.000_5);
     let run = |disturb: bool, rng: &mut Rng| {
-        let mut aligner = Aligner::<f32>::new(Noise::default(), SensorErrors::none(), chip.known);
+        let mut aligner = Aligner::<f32>::new(quiet(), SensorErrors::none(), chip.known);
         let nan = Vector3::new(0.0, f32::NAN, 0.0);
         (1..=2000_u32).find_map(|i| {
             let now = f64::from(i) * 0.005;

@@ -27,6 +27,7 @@ Before writing or reviewing Rust, read `.claude/skills/rust-skills/SKILL.md`. It
 - Comments and docs are in plain, short English for people who are new to the topic. State units, limits and what does not work.
 - Test against something that is known to be true: a formula, a simulated world, another library. Not against what the code happens to return.
   Break the code on purpose to see the test fail.
+- A change to navigation has to prove itself on recorded flights. `crates/trimline-lab/README.md` says how. Update its table if the figures change.
 - Measure what something costs on a chip in `boards/emulated`, and keep its table up to date.
 
 ## Checks

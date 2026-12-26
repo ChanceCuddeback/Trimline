@@ -1,0 +1,18 @@
+[package]
+name = "trimline-lab"
+description = "Judges navigation algorithms on recordings of real flights: RMS, CEP, drift without satellites, and whether they know how wrong they are."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+nalgebra = { workspace = true, features = ["std"] }
+skeg.workspace = true
+thiserror = "2"
+trimline = { path = "../trimline" }
+
+[lints]
+workspace = true

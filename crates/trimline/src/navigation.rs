@@ -77,6 +77,11 @@
 //! In simulations, where the sensor scatters as little as its datasheet says and nothing filters it, all of that is better: a tilt and heading of 0.35°, and 7 m after 20 s without satellites. The angles and times
 //! under [How to begin](#how-to-begin) are from there too.
 //!
+//! # Without tuning
+//!
+//! [`Navigator`] believes the [`Noise`] that you state. [`LearningNavigator`] finds out by itself how much each sensor scatters and drifts. On the flights above, half of its positions after 5 s without satellites are within 1.05 m instead
+//! of 1.7 m, although it begins with ten times too much noise. It needs more memory and computing time.
+//!
 //! # What it costs
 //!
 //! With 27 errors, 7 KB of memory, and about 340 000 instructions for each of the 50 large steps per second. That is 2 to 4 ms on a chip with 168 MHz. So run it next to the loop that keeps a drone

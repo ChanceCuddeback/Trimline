@@ -94,25 +94,26 @@ impl<T: Real, const N: usize> Since<T, N> {
         transition
             .fixed_view_mut::<MOVING, N>(0, 0)
             .copy_from(&self.transition);
-        learner.moved(&transition, &[]);
-        // One after the other, because a chip has little room for all of them at once.
-        let nothing = SMatrix::<T, N, N>::identity();
-        for (source, part) in [(GYRO, &self.gyro), (ACCEL, &self.accel)] {
-            let mut noise = SMatrix::<T, N, N>::zeros();
-            noise.fixed_view_mut::<MOVING, MOVING>(0, 0).copy_from(part);
-            learner.moved(&nothing, &[(source, noise)]);
-        }
-        let drifts = [
-            (GYRO_DRIFT, GYRO_OFFSET, self.gyro_drift),
-            (ACCEL_DRIFT, ACCEL_OFFSET, self.accel_drift),
-        ];
-        for (source, from, variance) in drifts {
-            let mut noise = SMatrix::<T, N, N>::zeros();
-            noise
-                .fixed_view_mut::<3, 3>(from, from)
+        let scattered = |part: &Moving<T>| {
+            let mut all = SMatrix::<T, N, N>::zeros();
+            all.fixed_view_mut::<MOVING, MOVING>(0, 0).copy_from(part);
+            all
+        };
+        let drifted = |from: usize, variance: T| {
+            let mut all = SMatrix::<T, N, N>::zeros();
+            all.fixed_view_mut::<3, 3>(from, from)
                 .fill_diagonal(variance);
-            learner.moved(&nothing, &[(source, noise)]);
-        }
+            all
+        };
+        learner.moved(
+            &transition,
+            &[
+                (GYRO, scattered(&self.gyro)),
+                (ACCEL, scattered(&self.accel)),
+                (GYRO_DRIFT, drifted(GYRO_OFFSET, self.gyro_drift)),
+                (ACCEL_DRIFT, drifted(ACCEL_OFFSET, self.accel_drift)),
+            ],
+        );
     }
 }
 
@@ -170,7 +171,8 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 ///
 /// # What it costs
 ///
-/// With 27 errors, it keeps about 32 KB instead of 7. See `boards/emulated` for the computing time. For a small chip, take 15 errors.
+/// With 27 errors, it needs a chip with 256 KB of memory, and a fix takes about four times as long as without learning. With 15, it fits into 128 KB, and on recorded flights it is almost as good.
+/// See `boards/emulated` for the figures.
 ///
 /// `S` is the number of sources: [`source::OWN`], and one more for each kind of noise of your own sensors. `N` and `K` are as for the [`Navigator`].
 #[derive(Clone, Debug)]

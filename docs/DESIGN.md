@@ -143,3 +143,16 @@ What it showed at once: the default noise was that of a datasheet, and far too s
 Now the default is for real sensors, and the simulations say what theirs is.
 
 The flight controller also filters its accelerometer at about 10 Hz, and so hides fast pushes. To undo that makes the velocity better, but whether the drift without satellites gets smaller is not proven with these flights. So it stays in `trimline-lab` for now.
+
+## The noise is learned in flight (December 2026)
+
+`LearningNavigator` finds out how much each sensor scatters and drifts, instead of a figure that somebody tuned. The math is in `skeg::learn`, because it fits any filter.
+
+- **Maximum likelihood, one reading at a time.** The alternatives: comparing the size of the residuals with what was expected cannot tell whether the motion or the receiver is worse. Variational Bayes usually learns only the receiver. Several filters with different noise next to
+  each other cost one filter each. Particle filters and factor graphs do not learn it at all, they need the same figures.
+- **It learns the drifts of both sensors too.** Without that, it blamed nothing for slow errors of the accelerometer, and the squared error of the velocity was three times what it claimed. A drift shows slowly, so its first guess counts more.
+- **It starts with too much noise.** With too little, it takes wrong offsets for certain in the first seconds.
+- **If a sensor turns out to be worse, the filter gets less sure of the past. If it turns out to be better, it does not get surer.** Doing both diverged on recorded flights.
+- **What a receiver claims and does not show is a lasting error.** The filter cannot find it, but `covariance` adds it.
+
+Its own settings hardly matter: a memory of 100 to 1000 fixes and doubts of 3 to 100 gave about the same results on the flights for tuning.

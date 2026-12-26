@@ -40,6 +40,16 @@ With 27 errors, 50 large steps and 5 fixes per second, that is 21 million instru
 level.** Run it next to that, with a lower priority. Its matrices need stack
 on top of the bytes that it keeps. Nobody has measured how much, but it runs in the 128 KB of this chip.
 
+`LearningNavigator`, which finds out the noise by itself:
+
+| Errors | A reading | A large step | A fix that is 0.1 s late | Bytes kept |
+|---|---|---|---|---|
+| 15 | 1 300 | 90 000 | 773 000, at most 877 000 | 12 536 |
+| 27 | 1 300 | 368 000 | 2 340 000, at most 2 850 000 | 33 512 |
+
+With 15 errors, that is 9 million instructions per second in total: 6 to 11 % of a chip with 168 MHz. With 27, it is 30 million, 18 to 36 %. Then a fix takes 14 to 34 ms, so readings that arrive meanwhile have to wait in a queue. **With 27 errors, it does not fit into 128 KB,** because of its
+stack. It is measured with 256 KB: `cargo run --release --target thumbv7em-none-eabihf --features large`.
+
 Before that, `Aligner` finds the first orientation. It takes about 500 instructions for a reading, 960 at most, and 220 000 for a fix, because it computes with `f64` there. It keeps 2 448 bytes, and is not needed any more
 afterwards.
 

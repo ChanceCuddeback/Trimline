@@ -30,8 +30,31 @@ use crate::{
 /// so a step is an arc: this is where a body gets that keeps its speed and its turning rate for a second. (The C++ library `manif`
 /// does the same.)
 ///
-/// If position and rotation have nothing to do with each other, such as for a hovering drone and its target, a
-/// [`Pair`](skeg::manifold::Pair) of a vector and a [`Rotation`] is simpler and cheaper.
+/// # In a filter
+///
+/// Use a pose as the state of a [Kalman filter](skeg::kalman::Kalman) if what moves it and what measures it are along the axes of the body: wheels, or a camera that sees
+/// a marker.
+///
+/// **If a sensor measures the position alone, such as a satellite receiver, do not.** Take a [`Pair`](skeg::manifold::Pair) of a vector and a [`Rotation`] instead, or
+/// a [`BodyState`](crate::body::BodyState). In a step of a pose, where it is depends on how it is turned. While the filter does not know that well, each position
+/// seems to tell it something about the turn. That is wrong, and it becomes sure of it. In a simulation of a rover that did not know its heading by 30°, the filter was off by
+/// 15° to 35° in the end and claimed 11°. With a pair, it was off by what it claimed.
+///
+/// A sensor that measures a whole pose fits into any [`SensorModel`](skeg::kalman::SensorModel) with this residual and this Jacobian:
+///
+/// ```
+/// # use trimline::{Manifold, Pose, Rotation, nalgebra::{Vector3, Vector6}};
+/// # let state = Pose::new(Vector3::new(1.0, 2.0, 0.0), Rotation::exp(&Vector3::new(0.1, 0.0, 0.5_f64)));
+/// # let measured = state.plus(&Vector6::new(0.3, 0.1, 0.0, 0.0, 0.4, -0.2));
+/// let residual = measured.minus(&state);
+/// let jacobian = Pose::right_jacobian_inverse(&-residual);
+/// # let step = Vector6::new(2.0, -1.0, 1.0, 1.0, -3.0, 2.0) * 1e-6;
+/// # let seen = residual - measured.minus(&state.plus(&step));
+/// # assert!((seen - jacobian * step).norm() < 1e-11);
+/// ```
+///
+/// `==` compares the numbers and not where they lead. The same rotation can be stored in two ways with opposite signs, and rounding makes a difference too.
+/// To see whether two poses are close, use the length of `a.minus(&b)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(

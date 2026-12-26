@@ -28,37 +28,47 @@
 //! - **North.** Gravity says nothing about it. [`Attitude::yaw`] starts at 0 and drifts, and
 //!   [`Attitude::yaw_sigma`] says how far. Only a compass or a camera could help, see
 //!   [`Direction`].
-//! - **The gyroscope's error around the vertical axis,** for the same reason. It shows once the
-//!   board lies still in another position. [`Attitude::covariance`] tells which axis is still
-//!   unknown.
+//! - **The gyroscope's error around the vertical axis while it moves.** Gravity says nothing about that either. It learns it
+//!   when the board lies still, because then the gyroscope reads nothing but its error. See [`Noise::rest`].
 //! - **Tilt while it speeds up steadily.** In a car that accelerates with 1 m/s², "up" is felt 6°
-//!   off. The filter bridges that with the gyroscope: it is off by 0.2° after 2 seconds, by 2.4°
-//!   after 10, and by all of it in the end. If the push is there from the first reading, nothing
-//!   gives it away. The same goes for a long curve.
+//!   off. The filter bridges that with the gyroscope. If it lay still for a minute before, it is off by 0.3° after 2
+//!   seconds, by 2.5° after 10, and by all of it after 20. After 5 seconds of rest, it is off by all of it after 10. It
+//!   ends when the push does. If the push is there from the first reading, nothing gives it away. The same goes for a long
+//!   curve. [`Attitude::tilt_sigma`] does not know about that.
+//! - **How a drone leans.** Propellers push along the axis of the drone, and so that is what the accelerometer feels, however
+//!   it is tilted. Only the drag of the air gives it away. Without drag, such as in a simple simulation, the filter
+//!   slowly comes to believe that the drone is level. A drone that leans for more than some seconds needs to know its
+//!   velocity, for instance from a satellite receiver or a camera. That is navigation, and not in this library yet.
 //!
 //! # How exact it is
 //!
 //! In simulations of a hand that swings the board by about 15° around each axis, with a cheap
-//! gyroscope that nobody calibrated:
+//! gyroscope that nobody calibrated, for two minutes:
 //!
 //! | Distance to the joint | Typical error of the tilt | In 95 % of all cases |
 //! |---|---|---|
 //! | 0 | 0.1° | 0.2° |
-//! | 10 cm | 0.2° | 0.3° |
-//! | 20 cm | 0.3° to 0.6° | 0.5° to 1.3° |
-//! | 35 cm | 0.4° | 0.8° |
+//! | 10 cm | 0.2° to 0.3° | 0.4° to 0.5° |
+//! | 20 cm | 0.4° to 0.5° | 0.7° to 0.9° |
+//! | 35 cm | 0.7° to 1.2° | 1.1° to 2.6° |
 //!
+//! The larger figure is for a board that is beside the joint, the smaller one for a board that hangs below it.
 //! That is if it **lies still for 5 seconds first**, because the filter learns the gyroscope's
-//! offset only then. After 1.5 seconds, 2° is typical at 20 cm, and 5° is possible. If it moves from the
-//! start, errors of 2° to 4° are normal until it lies still for the first time. [`Attitude::tilt_sigma`]
-//! says so. With an offset that you [know](AttitudeFilter::with_bias), it need not wait.
+//! offset only then. After 1.5 seconds, 1° is typical at 20 cm, and 3.5° is possible. If it moves from the
+//! start, 1° to 4° are typical until it lies still for the first time, and 10° are possible at 35 cm.
+//! [`Attitude::tilt_sigma`] says so, and is careful: usually the error is less than half of it. With an offset that you
+//! [know](AttitudeFilter::with_bias), it need not wait.
+//!
+//! Vibration of up to 5 m/s² at 100 Hz makes no difference if the sensor is read 500 times per second. With 10 m/s², 0.5° are
+//! typical. If the sensor is read more slowly, let its own low-pass filter take out what is faster than half of that.
 //!
 //! # What it needs
 //!
 //! - Both sensors read at the same moment, 50 times per second or more. The turning rate between
 //!   two readings is taken to change evenly.
-//! - A gyroscope that does not hit its limit. The filter cannot tell, and will be off by what
-//!   was cut away.
+//! - A gyroscope that does not hit its limit. The filter cannot tell. It is off by what
+//!   was cut away, claims otherwise, and needs about 20 seconds of rest to find up again. If your sensor reports its
+//!   limit, call [`AttitudeFilter::step_after_gap`] with the first reading after that.
 //! - A sensor whose axes are right. An accelerometer that is off by 0.1 m/s² tilts everything by
 //!   0.6°, and the filter cannot see that. Correct such errors before, see
 //!   [calibration](crate::imu#calibration).
@@ -75,9 +85,11 @@
 //!
 //! - The faster it turns, the less the accelerometer counts, see [`Noise::arm`].
 //! - The gyroscope's offset is only learned while the device is still. Otherwise the filter would
-//!   explain a swing with an offset, and that error feeds itself.
-//! - Readings within 0.1 s are pushed in the same way, so they do not count as independent. That is
-//!   why the claimed uncertainty is honest, and why it does not depend on the sample rate.
+//!   explain a swing with an offset, and that error feeds itself. If rest contradicts what it has learned for a whole
+//!   minute, it learns anew, because the offset follows the temperature.
+//! - A push lasts a while, so the accelerometer is averaged over 0.1 s before it counts, turned along with
+//!   the device. Vibration cancels out in that. It is also why the claimed uncertainty is honest and does not
+//!   depend on the sample rate. Between two of these corrections, only the gyroscope is used.
 
 mod parts;
 
@@ -86,9 +98,9 @@ pub use parts::{Direction, Drifting, Gyroscope};
 use num_traits::float::FloatCore;
 use skeg::{
     Controller, Elapsed,
-    kalman::{Estimate, Motion, Offset, Prediction, Verdict},
-    nalgebra::{ComplexField, Matrix2, Matrix2x6, Matrix3, Matrix6, Vector2, Vector3},
-    real::{Real, all_finite, real, symmetric},
+    kalman::{Estimate, Motion, Offset, Prediction, RootEstimate, Step, Verdict},
+    nalgebra::{ComplexField, Matrix2, Matrix2x6, Matrix3, Matrix3x6, Matrix6, Vector2, Vector3},
+    real::{Real, all_finite, real},
 };
 
 use crate::{
@@ -117,16 +129,25 @@ pub struct Noise<T> {
     /// The faster it turns, the more it is pushed then. With 0, the filter believes that it turns
     /// around itself.
     pub arm: T,
+    /// How fast a device may turn that seems to lie still, in rad/s. The smaller it is, the more the
+    /// filter learns about the gyroscope's offset from lying still, also around the vertical axis.
+    ///
+    /// Something counts as still if for half a second, neither sensor changes by more than 0.05 rad/s and 0.35 m/s²
+    /// on any axis, and the gyroscope reads what its offset can explain. **A ship or an aircraft that flies in circles
+    /// looks like that, too.** Use infinity for them: then nothing counts as still, and the offset has to be
+    /// [given](AttitudeFilter::with_bias).
+    pub rest: T,
 }
 
 impl<T: Real> Default for Noise<T> {
-    /// 0.001 rad/s/√Hz, 0.0001 rad/s²/√Hz, 0.5 m/s² and 0.2 m.
+    /// 0.001 rad/s/√Hz, 0.0001 rad/s²/√Hz, 0.5 m/s², 0.2 m and 0.02 rad/s.
     fn default() -> Self {
         Self {
             gyro: real(0.001),
             drift: real(0.000_1),
             accel: real(0.5),
             arm: real(0.2),
+            rest: real(0.02),
         }
     }
 }
@@ -151,9 +172,9 @@ pub struct Attitude<T> {
     /// How uncertain this is, and how the errors are related: first the angles around the
     /// sensor's axes in rad, then the bias in rad/s.
     pub covariance: Matrix6<T>,
-    /// How well the accelerometer's reading fitted. Not accepted means that it made no sense, such
-    /// as NaN or exactly 0, and that only the gyroscope was used. The surprise is
-    /// normally far below 2, because each reading only counts as a part of a longer push.
+    /// How well the accelerometer fitted. Not accepted means that its reading made no sense, such
+    /// as NaN or exactly 0, and was not used. The surprise is that of the last correction, which
+    /// comes every 0.1 s.
     pub verdict: Verdict<T>,
 }
 
@@ -264,8 +285,19 @@ fn root<T: Real>(value: T) -> T {
     ComplexField::sqrt(FloatCore::max(value, T::zero()))
 }
 
+/// The verdict on something that there was nothing to compare with.
+fn as_expected<T: Real>() -> Verdict<T> {
+    Verdict {
+        sensor: 0,
+        accepted: true,
+        surprise: T::zero(),
+        lean: T::zero(),
+        values: 0,
+    }
+}
+
 /// How long a push lasts, in seconds. Readings that are closer together are pushed in the same
-/// way, so they do not count as independent.
+/// way, so they do not count as independent. The filter averages them.
 const PUSH: f64 = 0.1;
 
 /// Over how many seconds to smooth the change of the turning rate, because the gyroscope's noise
@@ -278,6 +310,18 @@ const CALM: u64 = 500_000;
 /// How strongly a device is pushed that is still, in m/s²: a table that shakes, and the sensor's own
 /// noise.
 const STILL: f64 = 0.1;
+
+/// How long the device must seem to be still before the filter gives up what it knew about the offset, if that
+/// contradicts it, in µs.
+const CONTRADICTED: u64 = 60_000_000;
+
+/// How long a person or a machine that keeps still does not change its rate, in seconds. For [`Noise::rest`].
+const HELD: f64 = 1.0;
+
+/// From how many seconds between two readings on the turn in between is a guess, and how strongly it may have changed
+/// meanwhile, in rad/s².
+const GAP: f64 = 0.05;
+const JERKED: f64 = 10.0;
 
 /// The variance of an angle if any direction is as likely as any other.
 fn anywhere<T: Real>() -> T {
@@ -295,18 +339,53 @@ fn anywhere<T: Real>() -> T {
     ))
 )]
 pub struct AttitudeState<T> {
-    /// See [`Attitude::orientation`].
-    pub orientation: Rotation<T>,
-    /// See [`Attitude::bias`].
-    pub bias: Vector3<T>,
-    /// See [`Attitude::covariance`].
-    pub covariance: Matrix6<T>,
+    /// The [orientation](Attitude::orientation) and the [bias](Attitude::bias), and how uncertain they are.
+    pub known: RootEstimate<T, 6, Drifting<T>>,
     /// The last reading of the gyroscope.
     pub gyro: Vector3<T>,
     /// How fast that changes, in rad/s², smoothed.
     pub spin: Vector3<T>,
-    /// The readings since the device last moved.
+    /// What has been read since the last correction.
+    pub recent: Recent<T>,
+    /// The averages since the device last moved.
     pub rest: Rest<T>,
+    /// How well the last correction fitted.
+    pub verdict: Verdict<T>,
+}
+
+/// The sum of the readings since the last correction, each times the seconds that it stands for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: Real + serde::Deserialize<'de>"
+    ))
+)]
+pub struct Recent<T> {
+    /// How many seconds all of them stand for.
+    pub seconds: T,
+    /// How many of these seconds have an acceleration that makes sense.
+    pub felt: T,
+    /// Both sensors, seen from how the device is turned now.
+    pub sum: Imu<T>,
+    /// The variance of what pushes besides gravity because of the turn.
+    pub lever: T,
+}
+
+impl<T: Real> Recent<T> {
+    fn new() -> Self {
+        Self {
+            seconds: T::zero(),
+            felt: T::zero(),
+            sum: Imu {
+                gyro: Vector3::zeros(),
+                accel: Vector3::zeros(),
+            },
+            lever: T::zero(),
+        }
+    }
 }
 
 /// A Kalman filter for orientation. See the [module docs](self).
@@ -330,7 +409,7 @@ impl<T: Real> AttitudeFilter<T> {
             noise,
             bias: Vector3::zeros(),
             bias_sigma: real(0.1),
-            longest_gap: 200_000,
+            longest_gap: 1_000_000,
             known: None,
         }
     }
@@ -347,8 +426,8 @@ impl<T: Real> AttitudeFilter<T> {
         self
     }
 
-    /// Finds up anew if no reading comes for more than so many seconds. It is 0.2 unless you change
-    /// it.
+    /// Finds up anew if no reading comes for more than so many seconds. It is 1 unless you change
+    /// it. Shorter gaps are bridged, with more uncertainty.
     ///
     /// Nobody knows how the board turned in that time. The yaw is kept as a guess, and
     /// [`Attitude::yaw_sigma`] jumps to over 100°. What is known about the bias stays.
@@ -367,7 +446,7 @@ impl<T: Real> AttitudeFilter<T> {
             Some(last) => self.level(reading, last, anywhere())?,
             None => self.level(reading, &self.nothing(reading), T::zero())?,
         };
-        Some(self.finish(known, None))
+        Some(self.finish(known))
     }
 
     /// Forgets everything. Do this if the readings change, for instance with a new
@@ -376,6 +455,7 @@ impl<T: Real> AttitudeFilter<T> {
     pub const fn reset(&mut self) {
         self.known = None;
     }
+
     /// What is known before the first reading.
     fn nothing(&self, first: &Imu<T>) -> AttitudeState<T> {
         let mut covariance = Matrix6::zeros();
@@ -383,12 +463,15 @@ impl<T: Real> AttitudeFilter<T> {
             covariance[(i, i)] = self.bias_sigma * self.bias_sigma;
         }
         AttitudeState {
-            orientation: Rotation::identity(),
-            bias: self.bias,
-            covariance,
+            known: RootEstimate::new(Estimate::new(
+                Pair(Rotation::identity(), self.bias),
+                covariance,
+            )),
             gyro: Vector3::zeros(),
             spin: Vector3::zeros(),
+            recent: Recent::new(),
             rest: Rest::new(*first),
+            verdict: as_expected(),
         }
     }
 
@@ -396,12 +479,14 @@ impl<T: Real> AttitudeFilter<T> {
     ///
     /// `None` if gravity cannot be felt.
     fn level(&self, reading: &Imu<T>, last: &AttitudeState<T>, yaw: T) -> Option<AttitudeState<T>> {
-        let felt = last.orientation.act(&reading.accel);
+        let Estimate { mean, covariance } = last.known.estimate();
+        let Pair(orientation, bias) = *mean;
+        let felt = orientation.act(&reading.accel);
         if felt.norm() < real(GRAVITY / 10.0) || !FloatCore::is_finite(felt.norm()) {
             return None;
         }
         let correction = Rotation::between(&felt, &Vector3::z())?;
-        let orientation = correction * last.orientation;
+        let orientation = correction * orientation;
 
         let up = orientation.inverse().act(&Vector3::z());
         let vertical = up * up.transpose();
@@ -409,38 +494,38 @@ impl<T: Real> AttitudeFilter<T> {
         let push = self.noise.accel * self.noise.accel;
         let tilt = FloatCore::min(gravity_variance(&reading.accel, push), anywhere());
         let angles = (Matrix3::identity() - vertical) * tilt + vertical * yaw;
-        let mut covariance = Matrix6::zeros();
-        covariance.fixed_view_mut::<3, 3>(0, 0).copy_from(&angles);
-        let bias = last.covariance.fixed_view::<3, 3>(3, 3);
-        covariance.fixed_view_mut::<3, 3>(3, 3).copy_from(&bias);
+        let mut all = Matrix6::zeros();
+        all.fixed_view_mut::<3, 3>(0, 0).copy_from(&angles);
+        all.fixed_view_mut::<3, 3>(3, 3)
+            .copy_from(&covariance.fixed_view::<3, 3>(3, 3));
         Some(AttitudeState {
-            orientation,
-            covariance,
+            known: RootEstimate::new(Estimate::new(Pair(orientation, bias), all)),
             gyro: reading.gyro,
-            bias: last.bias,
             spin: Vector3::zeros(),
+            recent: Recent::new(),
             rest: Rest::new(*reading),
+            verdict: as_expected(),
         })
     }
 
     /// Turns by what the gyroscope measured on average since the last reading.
-    fn turn(
-        &self,
-        last: &AttitudeState<T>,
-        reading: &Imu<T>,
-        dt: T,
-        since_last: u64,
-    ) -> AttitudeState<T> {
+    fn turn(&self, last: &AttitudeState<T>, reading: &Imu<T>, dt: T) -> AttitudeState<T> {
         let gyro = reading.gyro;
-        let step = Gyroscope {
+        let mean = &last.known.estimate().mean;
+        let mut step = Gyroscope {
             rate: (last.gyro + gyro) * real::<T>(0.5),
             noise: self.noise.gyro,
             drift: self.noise.drift,
         }
-        .step(&Pair(last.orientation, last.bias), dt);
-        let orientation = step.state.0;
-        let covariance = step.transition * last.covariance * step.transition.transpose();
-        let covariance = limit_yaw(&symmetric(covariance + step.noise), &orientation);
+        .step(mean, dt);
+        if dt > real(GAP) {
+            // The average of both ends misses what happened in between.
+            let missed = dt * dt * real(JERKED / 12.0);
+            for i in 0..3 {
+                step.noise[(i, i)] += missed * missed;
+            }
+        }
+        limit_yaw(&last.known, &mut step.transition);
         // Two readings at the same time say nothing about a change.
         let spin = if dt > T::zero() {
             let part = FloatCore::min(dt / real(SMOOTH), T::one());
@@ -448,73 +533,105 @@ impl<T: Real> AttitudeFilter<T> {
         } else {
             last.spin
         };
+
+        // Everything so far is seen from how the device is turned now.
+        let mut recent = last.recent;
+        let back = step.state.0.inverse() * mean.0;
+        recent.sum.accel = back.act(&recent.sum.accel);
+        // After a gap, a reading does not stand for all of it.
+        let part = FloatCore::min(dt, real(PUSH));
+        recent.seconds += part;
+        recent.sum.gyro += gyro * part;
+        let turning = (gyro - mean.1).norm_squared();
+        let lever = self.noise.arm * (spin.norm() + turning);
+        recent.lever += lever * lever * part;
+        if all_finite(&reading.accel) {
+            recent.felt += part;
+            recent.sum.accel += reading.accel * part;
+        }
         let mut rest = last.rest;
-        rest.add(*reading, since_last);
+        if dt > real(2.0 * PUSH) {
+            // Who knows what happened.
+            rest.micros = 0;
+        }
         AttitudeState {
-            orientation,
-            bias: last.bias,
-            covariance,
+            known: last.known.moved(&step),
             gyro,
             spin,
+            recent,
             rest,
+            verdict: last.verdict,
         }
     }
 
-    /// Whether the device lies still, so that the accelerometer feels gravity and nothing else.
+    /// Whether the device lies still, so that the accelerometer feels gravity and nothing else, and the gyroscope
+    /// only its offset.
     ///
     /// Three things can look like that and are not. If it turns steadily, the gyroscope says more
     /// than its offset can explain. If it is pushed steadily, up seems to jump, although nothing
     /// turned. `off` is that angle in rad. Only a push that was there from the start goes unnoticed.
-    fn is_still(known: &AttitudeState<T>, off: T) -> bool {
-        let turning = known.rest.mean.gyro - known.bias;
-        let turns = (0..3).any(|i| {
-            let sigma = root(known.covariance[(i + 3, i + 3)]);
-            FloatCore::abs(turning[i]) > real::<T>(0.05) + sigma * real(3.0)
-        });
-        let up = known.orientation.inverse().act(&Vector3::z());
-        let angles = known.covariance.fixed_view::<3, 3>(0, 0);
+    fn is_still(&self, now: &AttitudeState<T>, off: T) -> bool {
+        let Estimate { mean, covariance } = now.known.estimate();
+        let sigma = |i: usize| root(covariance[(i + 3, i + 3)]);
+        let up = mean.0.inverse().act(&Vector3::z());
+        let angles = covariance.fixed_view::<3, 3>(0, 0);
         let tilt = (angles.trace() - up.dot(&(angles * up))) * real(0.5);
         let noise = real::<T>(STILL / GRAVITY);
         // 4 sigma.
         let jumps = off * off > (tilt + noise * noise) * real(16.0);
-        known.rest.micros >= CALM && !turns && !jumps
+        FloatCore::is_finite(self.noise.rest)
+            && now.rest.micros >= CALM
+            && !turns(&(now.rest.mean.gyro - mean.1), sigma)
+            && !jumps
+    }
+
+    /// If the device has seemed to lie still for a minute, but the gyroscope contradicts what is known about its offset,
+    /// then the offset has changed, for instance because it got warm. Returns whether that is so.
+    fn is_contradicted(&self, now: &AttitudeState<T>) -> bool {
+        let Estimate { mean, covariance } = now.known.estimate();
+        let turning = now.rest.mean.gyro - mean.1;
+        FloatCore::is_finite(self.noise.rest)
+            && now.rest.micros >= CONTRADICTED
+            && turns(&turning, |i| root(covariance[(i + 3, i + 3)]))
+            && !turns(&turning, |_| self.bias_sigma)
     }
 
     /// Remembers what is known now, and puts it into words.
-    fn finish(&mut self, known: AttitudeState<T>, verdict: Option<Verdict<T>>) -> Attitude<T> {
-        self.known = Some(known);
-        // There was nothing to compare the first reading with, so it is as expected.
-        let verdict = verdict.unwrap_or_else(|| Verdict {
-            sensor: 0,
-            accepted: true,
-            surprise: T::zero(),
-            lean: T::zero(),
-            values: 0,
-        });
+    fn finish(&mut self, now: AttitudeState<T>) -> Attitude<T> {
+        self.known = Some(now);
+        let Estimate { mean, covariance } = *now.known.estimate();
+        let Pair(orientation, bias) = mean;
         Attitude {
-            orientation: known.orientation,
-            rate: known.gyro - known.bias,
-            bias: known.bias,
-            covariance: known.covariance,
-            verdict,
+            orientation,
+            rate: now.gyro - bias,
+            bias,
+            covariance,
+            verdict: now.verdict,
         }
     }
 
-    /// Corrects the tilt with the direction in which gravity is felt, `dt` seconds after the last
-    /// time.
+    /// Corrects the tilt with the direction in which gravity was felt since the last time, on average.
     ///
     /// The gyroscope's offset is only learned while the device is still. When it swings around a
     /// joint, the push belongs to the turn, and a wrong offset would explain it well. That error
     /// feeds itself: without this rule, the offset runs away to hundreds of degrees per second.
-    fn correct(&self, known: &mut AttitudeState<T>, accel: &Vector3<T>, dt: T) -> Verdict<T> {
-        let up = known.orientation.inverse().act(&Vector3::z());
+    fn correct(&self, now: &mut AttitudeState<T>) {
+        let recent = core::mem::replace(&mut now.recent, Recent::new());
+        let mean = Imu {
+            gyro: recent.sum.gyro / recent.seconds,
+            // NaN if there was none.
+            accel: recent.sum.accel / recent.felt,
+        };
+        now.rest.add(mean, micros(recent.seconds));
+
+        let up = now.known.estimate().mean.0.inverse().act(&Vector3::z());
         // Two directions that are level. Only errors along them can be seen.
         let mut other = Vector3::zeros();
         other[up.iamin()] = T::one();
         let first = up.cross(&other).normalize();
         let level = [first, up.cross(&first)];
 
-        let felt = accel / accel.norm();
+        let felt = mean.accel / mean.accel.norm();
         let aside = Vector2::new(level[0].dot(&felt), level[1].dot(&felt));
         // The angle, and not its sine, so that being upside down is noticed.
         let (sine, cosine) = (aside.norm(), up.dot(&felt));
@@ -530,50 +647,78 @@ impl<T: Real> AttitudeFilter<T> {
             let row = direction.cross(&up).transpose();
             jacobian.fixed_view_mut::<1, 3>(i, 0).copy_from(&row);
         }
-        let still = Self::is_still(known, residual.norm());
+        let still = self.is_still(now, residual.norm());
         let push = if still {
             real(STILL * STILL)
         } else {
-            let turning = (known.gyro - known.bias).norm_squared();
-            let lever = self.noise.arm * (known.spin.norm() + turning);
-            self.noise.accel * self.noise.accel + lever * lever
+            self.noise.accel * self.noise.accel + recent.lever / recent.seconds
         };
-        let shared = FloatCore::max(real::<T>(PUSH) / dt, T::one());
-        // Without this, two readings at the same time would divide by 0.
-        let shared = FloatCore::min(shared, real(1e6));
-        let noise = Matrix2::identity() * (gravity_variance(accel, push) * shared);
+        let noise = Matrix2::identity() * gravity_variance(&mean.accel, push);
 
         // Both sensors share their timestamp, so if that is off, they still fit together.
-        let estimate = Estimate::new(Pair(known.orientation, known.bias), known.covariance);
-        let correction = Prediction::on_time(&estimate)
+        let correction = Prediction::from_root(&now.known)
             .only(if still { 6 } else { 3 })
             .correct(residual, jacobian, noise, &mut Offset::default());
-        let fused = correction.fused();
-        // It is the same as before if the reading made no sense.
-        let Estimate { mean, covariance } = fused.estimate;
-        Pair(known.orientation, known.bias) = mean;
-        known.covariance = covariance;
-        fused.verdict
+        // It is the same as before if the readings made no sense.
+        now.known = correction.known();
+        if still {
+            self.learn_offset(now, &mean.gyro, recent.seconds);
+        } else if self.is_contradicted(now) {
+            let mut noise = Matrix6::zeros();
+            for i in 3..6 {
+                noise[(i, i)] = self.bias_sigma * self.bias_sigma;
+            }
+            now.known = now.known.moved(&Step {
+                state: now.known.estimate().mean,
+                transition: Matrix6::identity(),
+                noise,
+            });
+        }
+        now.verdict = correction.fused().verdict;
     }
+
+    /// Something that lies still does not turn, so the gyroscope reads its offset.
+    fn learn_offset(&self, now: &mut AttitudeState<T>, gyro: &Vector3<T>, seconds: T) {
+        let residual = gyro - now.known.estimate().mean.1;
+        let mut jacobian = Matrix3x6::zeros();
+        for i in 0..3 {
+            jacobian[(i, i + 3)] = T::one();
+        }
+        // Whoever holds it turns a little, and goes on like that for a while.
+        let Noise {
+            rest,
+            gyro: scatter,
+            ..
+        } = self.noise;
+        let variance = (rest * rest * real(HELD) + scatter * scatter) / seconds;
+        let noise = Matrix3::identity() * variance;
+        now.known = Prediction::from_root(&now.known)
+            .correct(residual, jacobian, noise, &mut Offset::default())
+            .known();
+    }
+}
+
+/// Whether a gyroscope reads more than its offset can explain. `sigma` is how uncertain that is on each axis, in rad/s.
+fn turns<T: Real>(turning: &Vector3<T>, sigma: impl Fn(usize) -> T) -> bool {
+    (0..3).any(|i| FloatCore::abs(turning[i]) > real::<T>(0.05) + sigma(i) * real(3.0))
 }
 
 /// Keeps the yaw from becoming more uncertain than any direction.
 ///
-/// Nothing ever corrects it, so its variance grows for as long as the filter runs. In single
-/// precision, it would then drown the small numbers next to it. This shrinks the yaw's error without
-/// changing how it is related to the others.
-fn limit_yaw<T: Real>(covariance: &Matrix6<T>, orientation: &Rotation<T>) -> Matrix6<T> {
-    let up = orientation.inverse().act(&Vector3::z());
-    let angles = covariance.fixed_view::<3, 3>(0, 0);
-    let yaw = up.dot(&(angles * up));
+/// Nothing ever corrects it, so its variance grows for as long as the filter runs. This shrinks the yaw's error in the next
+/// step, without changing how it is related to the others.
+fn limit_yaw<T: Real>(known: &RootEstimate<T, 6, Drifting<T>>, transition: &mut Matrix6<T>) {
+    let Estimate { mean, covariance } = known.estimate();
+    let up = mean.0.inverse().act(&Vector3::z());
+    let yaw = up.dot(&(covariance.fixed_view::<3, 3>(0, 0) * up));
     if yaw <= anywhere() {
-        return *covariance;
+        return;
     }
     let less = T::one() - root(anywhere::<T>() / yaw);
     let mut change = Matrix6::identity();
     let shrink = Matrix3::identity() - up * up.transpose() * less;
     change.fixed_view_mut::<3, 3>(0, 0).copy_from(&shrink);
-    symmetric(change * covariance * change.transpose())
+    *transition *= change;
 }
 
 impl<T: Real> Controller for AttitudeFilter<T> {
@@ -597,15 +742,20 @@ impl<T: Real> Controller for AttitudeFilter<T> {
         let Some(last) = &self.known else {
             // The yaw is 0 by definition.
             let known = self.level(reading, &self.nothing(reading), T::zero())?;
-            return Some(self.finish(known, None));
+            return Some(self.finish(known));
         };
         if since_last > self.longest_gap {
             return self.step_after_gap(reading);
         }
-        let dt = time.since_last;
-        let mut known = self.turn(last, reading, dt, since_last);
-        let verdict = self.correct(&mut known, &reading.accel, dt);
-        Some(self.finish(known, Some(verdict)))
+        let mut now = self.turn(last, reading, time.since_last);
+        // Rounding must not make it wait for one more reading.
+        if now.recent.seconds > real(PUSH * 0.999) {
+            self.correct(&mut now);
+        }
+        let mut attitude = self.finish(now);
+        attitude.verdict.accepted &=
+            all_finite(&reading.accel) && reading.accel != Vector3::zeros();
+        Some(attitude)
     }
 
     fn state(&self) -> Self::State {

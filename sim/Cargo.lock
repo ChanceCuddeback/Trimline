@@ -178,7 +178,7 @@ dependencies = [
 [[package]]
 name = "crabsurf"
 version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Surf?tag=v0.1.0#a39bbb5486ebc8164b719c335363c3f5415edd8a"
+source = "git+https://github.com/ChanceCuddeback/Surf?rev=8eda9dc63ff7c96d585bb2624e3b5182d7c828e3#8eda9dc63ff7c96d585bb2624e3b5182d7c828e3"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -445,7 +445,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -967,7 +967,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1093,8 +1093,8 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "skeg"
-version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Skeg?tag=v0.1.0#23b531996ac827ee53cc168a6e8e9ccd702fe462"
+version = "0.1.1"
+source = "git+https://github.com/ChanceCuddeback/Skeg?rev=8c535e1b6752038e348a633656eb6875377916c4#8c535e1b6752038e348a633656eb6875377916c4"
 dependencies = [
  "heapless",
  "nalgebra",
@@ -1267,6 +1267,7 @@ dependencies = [
  "nalgebra",
  "num-traits",
  "skeg",
+ "thiserror",
 ]
 
 [[package]]

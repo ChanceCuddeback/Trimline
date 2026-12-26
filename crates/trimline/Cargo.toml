@@ -25,6 +25,7 @@ nalgebra.workspace = true
 num-traits = { version = "0.2", default-features = false }
 postcard-schema = { version = "0.2.6", features = ["derive"], optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+thiserror = { version = "2", default-features = false }
 skeg.workspace = true
 
 [dev-dependencies]

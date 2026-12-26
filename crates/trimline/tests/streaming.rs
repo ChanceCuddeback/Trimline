@@ -11,7 +11,7 @@ use skeg::{Controller, Elapsed};
 use trimline::{
     Heading, PlanarPose, Pose, Rotation,
     attitude::{AttitudeFilter, Noise},
-    body::{Motion, Wrench},
+    body::{BodyState, Wrench},
     imu::{Calibrator, Imu, Progress, Side},
     nalgebra::{Vector2, Vector3},
     pointing::{Target, Tracking},
@@ -108,7 +108,7 @@ fn poses_are_what_they_say() {
 #[test]
 fn bodies_and_targets_are_what_they_say() {
     let turned = Rotation::exp(&Vector3::new(0.0, 0.2_f32, 0.0));
-    let motion = Motion {
+    let motion = BodyState {
         pose: Pose::new(Vector3::new(1.0, 2.0, 3.0), turned),
         velocity: Vector3::new(4.0, 5.0, 6.0),
         rate: Vector3::new(7.0, 8.0, 9.0),

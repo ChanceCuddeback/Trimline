@@ -9,7 +9,7 @@
 //! // A cart that needs 1 m of radius to turn has to get to a place 4 m to its left, and look back there.
 //! let start = PlanarPose::<f32>::identity();
 //! let goal = PlanarPose::new(Vector2::new(0.0, 4.0), Heading::exp(core::f32::consts::PI));
-//! let path = Path::dubins(&start, &goal, 1.0).ok_or("these numbers make no sense")?;
+//! let path = Path::dubins(&start, &goal, 1.0)?;
 //! // Two quarters of a circle, and 2 m straight on in between.
 //! assert!((path.length() - (core::f32::consts::PI + 2.0)).abs() < 1e-5);
 //!
@@ -22,10 +22,10 @@
 //!     # cart = cart.plus(&(trimline::nalgebra::Vector3::new(drive.speed, 0.0, drive.turning_rate()) * 0.01));
 //! }
 //! assert!((cart.position - goal.position).norm() < 0.01);
-//! # Ok::<(), &str>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! [`PathFollower`] is for what drives on flat ground, and [`LineFollower`] for what can move in any direction in 3D. Both say where to go, not how:
+//! [`PathFollower`] is for what drives on flat ground, and [`LegFollower`] for what can move in any direction in 3D. Both say where to go, not how:
 //! something below them has to make the wheels or the propellers do it, clearly faster than the body gets around the bends.
 //!
 //! Neither of them sees obstacles.
@@ -109,6 +109,27 @@ pub struct Nearest<T> {
     pub distance: T,
 }
 
+/// Why there is no such [`Path`].
+#[derive(thiserror::Error, Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PathError {
+    /// A number is not finite, or a length, a radius or a curvature that cannot be.
+    #[error("a number makes no sense")]
+    Nonsense,
+    /// There are fewer than two different points.
+    #[error("a path needs at least two different points")]
+    TooFewPoints,
+    /// The legs at a corner are too short for its bend, and for the one before it. Take a smaller radius, or leave out a point.
+    #[error("no room for the bend at point {point}")]
+    NoRoom {
+        /// Which of the points the corner is, counted from 0.
+        point: usize,
+    },
+    /// The path would need more parts than the `K` that it can have.
+    #[error("too many parts for this path")]
+    TooManyParts,
+}
+
 /// A way on flat ground, made of up to `K` straight lines and parts of circles.
 ///
 /// It has no corners, because each part starts where the last one ends, in the same direction. The curvature jumps between them, so a
@@ -143,23 +164,24 @@ impl<T: Real, const K: usize> Path<T, K> {
 
     /// Goes on for `length` m, with this curvature in 1/m.
     ///
-    /// `false` if there are `K` parts already, if a number makes no sense, or if it is more than a full circle. Nothing changes then.
-    #[must_use = "the path is not longer if it is `false`"]
-    pub fn push(&mut self, length: T, curvature: T) -> bool {
+    /// # Errors
+    ///
+    /// [`TooManyParts`](PathError::TooManyParts) if there are `K` already, and [`Nonsense`](PathError::Nonsense) if a number makes no sense, or if it is
+    /// more than a full circle. Nothing changes then.
+    pub fn push(&mut self, length: T, curvature: T) -> Result<(), PathError> {
         // A bit more, because of rounding.
         let most = T::two_pi() * real(1.000_01);
         let turn = ComplexField::abs(length * curvature);
         let is_valid = length >= T::zero() && FloatCore::is_finite(length) && turn <= most;
         if !is_valid {
-            return false;
+            return Err(PathError::Nonsense);
         }
         if length == T::zero() {
-            return true;
+            return Ok(());
         }
         let start = self.end();
-        let Some(place) = self.segments.get_mut(self.count) else {
-            return false;
-        };
+        let place = self.segments.get_mut(self.count);
+        let place = place.ok_or(PathError::TooManyParts)?;
         *place = Segment {
             start,
             curvature,
@@ -167,7 +189,7 @@ impl<T: Real, const K: usize> Path<T, K> {
         };
         self.count += 1;
         self.length += length;
-        true
+        Ok(())
     }
 
     /// Straight lines from point to point, with a part of a circle in place of each corner.
@@ -175,42 +197,60 @@ impl<T: Real, const K: usize> Path<T, K> {
     /// It starts at the first point and ends at the last one. It passes the others on the inside, at a distance of
     /// `radius * (1 / cos(turn / 2) - 1)`. That is 0.41 of the radius for a right angle. Keep that in mind near obstacles.
     ///
-    /// `None` if there are fewer than two different points, if a corner has no room for a circle with this radius in m, if it needs more
-    /// than `K` parts, or if a number makes no sense. `n` points need up to `2 n - 3` parts.
-    #[must_use]
-    pub fn through(points: &[Vector2<T>], radius: T) -> Option<Self> {
-        if !(radius > T::zero() && points.iter().all(all_finite)) {
-            return None;
+    /// `radius` is in m. `n` points need up to `2 n - 3` parts.
+    ///
+    /// A way that was planned around obstacles often has a short leg next to a wall, where there is no room for the bend that a robot likes best. Something that
+    /// can also turn more sharply takes the largest radius that fits:
+    ///
+    /// ```
+    /// use trimline::{guidance::{Path, PathError}, nalgebra::Vector2};
+    ///
+    /// let points = [(0.0, 0.0), (3.0, 0.0), (3.0, 0.5), (6.0, 0.5)].map(|(x, y)| Vector2::new(x, y));
+    /// assert_eq!(Path::<f32, 5>::through(&points, 1.0), Err(PathError::NoRoom { point: 2 }));
+    ///
+    /// let radii = [1.0, 0.5, 0.25, 0.125];
+    /// let path = radii.iter().find_map(|radius| Path::<f32, 5>::through(&points, *radius).ok());
+    /// assert!(path.is_some());
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// All that [`PathError`] knows.
+    pub fn through(points: &[Vector2<T>], radius: T) -> Result<Self, PathError> {
+        let is_valid = radius > T::zero() && FloatCore::is_finite(radius);
+        if !(is_valid && points.iter().all(all_finite)) {
+            return Err(PathError::Nonsense);
         }
-        let mut legs = points.windows(2).filter_map(|pair| {
+        // With the number of the point where each of them starts.
+        let mut legs = points.windows(2).enumerate().filter_map(|(point, pair)| {
             let leg = pair[1] - pair[0];
             let length = leg.norm();
-            (length > T::zero()).then(|| (leg / length, length))
+            (length > T::zero()).then(|| (point, leg / length, length))
         });
-        let (mut direction, mut length) = legs.next()?;
+        let (_, mut direction, mut length) = legs.next().ok_or(PathError::TooFewPoints)?;
         let heading = Heading::exp(direction[1].atan2(direction[0]));
-        let mut path = Self::new(PlanarPose::new(*points.first()?, heading));
+        let mut path = Self::new(PlanarPose::new(points[0], heading));
         // How much of the straight line is left, up to rounding.
         let straight = |left: T, length: T| {
             let enough = left > -length * T::epsilon() * real(16.0);
             enough.then(|| RealField::max(left, T::zero()))
         };
-        let mut used = T::zero();
-        for (next, next_length) in legs {
+        let (mut used, mut corner) = (T::zero(), 0);
+        for (point, next, next_length) in legs {
             let across = direction.perp(&next);
             let turn = across.atan2(direction.dot(&next));
             let cut = radius * (ComplexField::abs(turn) * real(0.5)).tan();
-            let left = straight(length - used - cut, length)?;
+            corner = point;
+            let left = straight(length - used - cut, length);
+            let left = left.ok_or(PathError::NoRoom { point })?;
             let side = FloatCore::signum(turn);
-            let is_added = path.push(left, T::zero())
-                && path.push(radius * ComplexField::abs(turn), side / radius);
-            if !is_added {
-                return None;
-            }
+            path.push(left, T::zero())?;
+            path.push(radius * ComplexField::abs(turn), side / radius)?;
             (direction, length, used) = (next, next_length, cut);
         }
-        let left = straight(length - used, length)?;
-        path.push(left, T::zero()).then_some(path)
+        let left = straight(length - used, length);
+        path.push(left.ok_or(PathError::NoRoom { point: corner })?, T::zero())?;
+        Ok(path)
     }
 
     /// In m.
@@ -292,15 +332,16 @@ impl<T: Real> Path<T, 3> {
     /// The length can jump by a whole circle if the goal moves just a bit. For example, a car cannot get to a place that is 1 cm to its left without
     /// going around. So do not plan again and again while it is almost there.
     ///
-    /// `None` if a number makes no sense.
-    #[must_use]
-    pub fn dubins(from: &PlanarPose<T>, to: &PlanarPose<T>, radius: T) -> Option<Self> {
+    /// # Errors
+    ///
+    /// [`Nonsense`](PathError::Nonsense) if a number is not finite or the radius is not above 0.
+    pub fn dubins(from: &PlanarPose<T>, to: &PlanarPose<T>, radius: T) -> Result<Self, PathError> {
         let is_valid = radius > T::zero()
             && FloatCore::is_finite(radius)
             && all_finite(&from.position)
             && all_finite(&to.position);
         if !is_valid {
-            return None;
+            return Err(PathError::Nonsense);
         }
         // In units of the radius, as seen from the start.
         let goal = seen_from(from, &to.position) / radius;
@@ -319,13 +360,13 @@ impl<T: Real> Path<T, 3> {
                 }
             }
         }
-        let (lengths, bends) = best?;
+        // There always is one, unless the numbers are too large.
+        let (lengths, bends) = best.ok_or(PathError::Nonsense)?;
         let mut path = Self::new(*from);
-        lengths
-            .into_iter()
-            .zip(bends)
-            .all(|(length, bend)| path.push(length * radius, bend / radius))
-            .then_some(path)
+        for (length, bend) in lengths.into_iter().zip(bends) {
+            path.push(length * radius, bend / radius)?;
+        }
+        Ok(path)
     }
 }
 
@@ -608,7 +649,10 @@ impl<T: Real, const K: usize> Controller for PathFollower<T, K> {
     }
 }
 
-/// Follows a straight line in 3D to its end and stays there, for anything that can move in every direction, such as a drone or a gripper.
+/// Follows a straight leg in 3D to its end and stays there, for anything that can move in every direction, such as a drone or a gripper.
+///
+/// (It has nothing to do with a [`Line`](crate::trajectory::Line), which says when to be where. This one makes no schedule, and only looks at where it
+/// is.)
 ///
 /// Its input is the position in m, and its output the velocity in m/s, both along the axes of the world.
 ///
@@ -620,13 +664,13 @@ impl<T: Real, const K: usize> Controller for PathFollower<T, K> {
 ///
 /// Wind that pushes it to the side leaves an error, unless what is below it takes care of the velocity over the ground.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LineFollower<T> {
+pub struct LegFollower<T> {
     from: Vector3<T>,
     to: Vector3<T>,
     pace: Pace<T>,
 }
 
-impl<T: Real> LineFollower<T> {
+impl<T: Real> LegFollower<T> {
     /// Follows the line between these two places. If they are the same, it goes straight there.
     ///
     /// # Panics
@@ -643,7 +687,7 @@ impl<T: Real> LineFollower<T> {
     }
 }
 
-impl<T: Real> Controller for LineFollower<T> {
+impl<T: Real> Controller for LegFollower<T> {
     type Scalar = T;
     type Input = Vector3<T>;
     type Output = Vector3<T>;

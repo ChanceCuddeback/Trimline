@@ -15,7 +15,7 @@ use trimline::{
     Heading, PlanarPose,
     guidance::Path,
     nalgebra::Vector2,
-    planning::{AStar, Grid, Query, Route, RrtStar, Space, shorten},
+    planning::{AStar, Grid, NoWay, Query, Route, RrtStar, Space, shorten},
 };
 
 const NOW: Elapsed<f64> = Elapsed {
@@ -77,6 +77,12 @@ fn check_a_star<T: Real + Into<f64>>(digits: f64) {
         let route = planner.step(&Query { from, to }, Elapsed::seconds(real(0.0)));
         if !grid.is_free(start) || !grid.is_free(goal) {
             assert_eq!(route, None);
+            let expected = if grid.is_free(start) {
+                NoWay::GoalBlocked
+            } else {
+                NoWay::StartBlocked
+            };
+            assert_eq!(planner.problem(), Some(expected));
             continue;
         }
         let right = brute_force(&grid, start)[goal[1]][goal[0]];
@@ -216,6 +222,7 @@ fn a_star_stops_early_with_what_it_has() {
     let all = planner.finish();
     assert!(all.as_ref().is_some_and(|route| route.is_complete));
     assert_eq!(all, planner.step(&query, NOW));
+    assert_eq!(planner.problem(), None);
     assert_eq!(planner.advance(), Poll::Ready(None));
     // Stopped before it began to look.
     assert!(planner.begin(&query, NOW));
@@ -478,14 +485,20 @@ fn random_places_find_no_way_where_none_is() {
     legs(planner.space(), &route.points);
     // Out of the wall there is nothing to begin with.
     let inside = Vector2::new(5.2, 2.0);
-    assert_eq!(planner.step(&Query { from: inside, to }, NOW), None);
-    assert_eq!(planner.step(&Query { from, to: inside }, NOW), None);
     let nowhere = Vector2::new(f64::NAN, 0.0);
-    assert_eq!(planner.step(&Query { from: nowhere, to }, NOW), None);
+    for (from, to, problem) in [
+        (inside, to, NoWay::StartBlocked),
+        (from, inside, NoWay::GoalBlocked),
+        (nowhere, to, NoWay::Nonsense),
+    ] {
+        assert_eq!(planner.step(&Query { from, to }, NOW), None);
+        assert_eq!(planner.problem(), Some(problem));
+    }
     // And straight on if nothing is in the way.
     let to = Vector2::new(2.5, 4.0);
     let route = planner.step(&Query { from, to }, NOW).unwrap();
     assert_eq!((route.points, route.length), (vec![from, to], 2.5));
+    assert_eq!(planner.problem(), None);
 }
 
 /// A car that cannot drive backward, among the same obstacles. The way there is not as long as the way back.

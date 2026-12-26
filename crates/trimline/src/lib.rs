@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod attitude;
 pub mod body;
+pub mod flight;
 pub mod guidance;
 pub mod imu;
 pub mod navigation;
@@ -15,6 +16,7 @@ pub mod planning;
 pub mod pointing;
 mod pose;
 mod rotation;
+pub mod rotors;
 mod scalar;
 #[cfg(feature = "postcard-schema")]
 mod schema;

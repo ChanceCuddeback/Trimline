@@ -178,7 +178,7 @@ dependencies = [
 [[package]]
 name = "crabsurf"
 version = "0.1.0"
-source = "git+https://github.com/ChanceCuddeback/Surf?rev=e15a06190c7cb5774f375247ad4421b54237cdeb#e15a06190c7cb5774f375247ad4421b54237cdeb"
+source = "git+https://github.com/ChanceCuddeback/Surf?rev=2cab07a1256fd3a77842b608052c98fb038997f3#2cab07a1256fd3a77842b608052c98fb038997f3"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -715,6 +715,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "matrixmultiply"
+version = "0.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f607c237553f086e7043417a51df26b2eb899d3caff94e6a67592ff992fedc7"
+dependencies = [
+ "autocfg",
+ "rawpointer",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -758,6 +768,7 @@ dependencies = [
  "glam 0.31.1",
  "glam 0.32.1",
  "glam 0.33.12",
+ "matrixmultiply",
  "num-complex",
  "num-rational",
  "num-traits",
@@ -802,6 +813,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -825,6 +846,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
 dependencies = [
+ "num-bigint",
  "num-integer",
  "num-traits",
 ]
@@ -925,6 +947,12 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "rawpointer"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
 
 [[package]]
 name = "regex-automata"
@@ -1083,6 +1111,7 @@ dependencies = [
  "approx",
  "num-complex",
  "num-traits",
+ "wide",
 ]
 
 [[package]]
@@ -1094,7 +1123,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "skeg"
 version = "0.1.1"
-source = "git+https://github.com/ChanceCuddeback/Skeg?rev=4fd4e876c17fd10fbe976fd2ae9b0a8766975402#4fd4e876c17fd10fbe976fd2ae9b0a8766975402"
+source = "git+https://github.com/ChanceCuddeback/Skeg?rev=260537724bc3299ebd10c0c558177bdb265a42c8#260537724bc3299ebd10c0c558177bdb265a42c8"
 dependencies = [
  "heapless",
  "nalgebra",
@@ -1271,6 +1300,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "trimline-lab"
+version = "0.1.0"
+dependencies = [
+ "nalgebra",
+ "skeg",
+ "thiserror",
+ "trimline",
+]
+
+[[package]]
 name = "trimline-sim"
 version = "0.1.0"
 dependencies = [
@@ -1282,6 +1321,7 @@ dependencies = [
  "mujoco-rs",
  "thiserror",
  "trimline",
+ "trimline-lab",
 ]
 
 [[package]]
@@ -1412,6 +1452,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "wide"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbd369bff78f02972ae98b7c4f78e737b626266f55d779fb1e40e91babb72a09"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]

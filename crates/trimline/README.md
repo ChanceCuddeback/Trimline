@@ -42,6 +42,8 @@ Then there are modules:
 | `navigation` | where something is on the Earth, from a motion sensor and a satellite receiver, with a Kalman filter of 27 errors. It can learn by itself how far to trust each sensor (`LearningNavigator`) |
 | `body` | a rigid body: how forces and torques move something with a mass and an inertia, for simulations, planners and filters |
 | `pointing` | control of how a body is turned (`Pointing`), where one of its axes points (`aim`), and smooth large turns (`Slew`) |
+| `flight` | control of where a drone is: how much it has to push and lean (`Flight`) |
+| `rotors` | what rotors and the air do to a body, and what each motor should do (`Mixer`) |
 | `trajectory` | where to be at which time: straight lines with limits for speed, acceleration and jerk, and smooth ways between two motions |
 | `guidance` | paths of straight lines and arcs, the shortest path for a car, and followers for robots on the ground (`PathFollower`) and in the air (`LegFollower`) |
 | `planning` | ways around obstacles, on a map (`AStar`) or in any space (`RrtStar`). It needs a heap, so turn on the feature `alloc`. |

@@ -59,6 +59,25 @@ cargo run --release --features surf,download --example gimbal
 
 A simulated second takes a few milliseconds, and each run gives the same result.
 
+## A drone
+
+[`examples/drone`](examples/drone) rests on the ground, finds out how it is turned, takes off, flies through three gates with up to 6 m/s, and lands. It only knows what its own cheap sensors tell. Its motors are slow, its fixes are late, and there is gusty wind.
+
+```sh
+cargo run --release --features download --example drone
+```
+
+The tests fly it 40 times, with ten different sets of sensor errors for each condition. How far it is from where it should be, on average (RMS) and at the worst:
+
+| Conditions | RMS | Worst |
+|---|---|---|
+| no wind, precise receiver (RTK) | 0.08 m | 0.17 m |
+| wind of 3.6 m/s and gusts | 0.12 m | 0.33 m |
+| the same, and 5 s without satellites | 1.3 m | 6.9 m |
+| the same wind, cheap receiver | 2.7 m | 5.3 m |
+
+With the cheap receiver, it keeps within 0.4 m of where it believes to be. The rest are the lasting errors of the receiver. All of them landed upright.
+
 ## MuJoCo
 
 You need version 3.17.0 of it. There are two ways:

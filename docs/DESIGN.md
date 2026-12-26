@@ -156,3 +156,18 @@ The flight controller also filters its accelerometer at about 10 Hz, and so hide
 - **What a receiver claims and does not show is a lasting error.** The filter cannot find it, but `covariance` adds it.
 
 Its own settings hardly matter: a memory of 100 to 1000 fixes and doubts of 3 to 100 gave about the same results on the flights for tuning.
+
+## Flying (December 2026)
+
+From a goal to the motors in four steps: `Flight` (how much to push and how to lean), `Pointing` (the torque), `Mixer` (the thrust of each rotor), `Propeller` (its speed). Each one works alone, and can be replaced.
+
+- **Which part went where.** To share out demands among actuators with limits fits any machine, so `Allocator` is in Skeg. What a rotor is, that yaw matters least, and that a drone has to lean are about bodies in space, so they are here.
+- **Rotations and not angles.** The error is a turn between two rotations (geometric control, T. Lee and others, 2010), so there is no angle at which it stops working. Only the limit for leaning remains, and that is on purpose.
+- **What is known beforehand is not left to the feedback.** The trajectory tells the acceleration, the jerk gives the turning rate, and the drag of the rotors is allowed for (M. Faessler and others, 2018). With the same drag in both directions across, that has an exact solution. In a test at 10 m/s,
+  the error is below 2 cm with it, and above 30 cm without.
+- **At the limits, height comes first, and the turn around z last.** `Flight` keeps the height and goes sideways with what is left. `Mixer` gives up the turn around z, then thrust, and roll and pitch last.
+- **The integral waits while a limit holds.** It only learns from what the drone can do.
+- **There is no feedforward for the angular acceleration.** It would need the snap of the trajectory, and motors take 30 ms anyway.
+- **Incremental control (INDI) is not in here.** It would feel wind at once instead of seeing the error first. It fits any system, so it would go into Skeg.
+
+`sim/examples/drone` flies all of it together, on sensors that err. It found one mistake that no single test could show: to switch off the motors at the height where the ground should be. With a cheap receiver, that is up to several meters off.

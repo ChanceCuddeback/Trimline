@@ -14,6 +14,7 @@ use trimline::{
     Heading, Manifold, PlanarPose, Pose, Rotation,
     attitude::{AttitudeFilter, Noise},
     body::{Body, BodyState, Wrench},
+    flight::{Flight, Flying, Goal},
     guidance::{LegFollower, Pace, Path, PathFollower},
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
@@ -22,6 +23,7 @@ use trimline::{
         Noise as MotionNoise, SensorErrors, Uncertainty,
     },
     pointing::{Pointing, Slew, Target, Tracking, aim},
+    rotors::{Mixer, Rotors},
     skeg::{Controller, Elapsed},
     trajectory::{Limits, Line, Moment, Quintic, Trajectory},
 };
@@ -133,6 +135,40 @@ fn everything() {
     alignment();
     bodies(&turns, &poses);
     guidance(&turns);
+    flight(&turns);
+}
+
+/// From where a drone should be to what its motors should do.
+#[inline(never)]
+fn flight(turns: &[Vector3<f32>; 64]) {
+    hprintln!("Flight");
+    let mut flight = Flight::new(1.0_f32, 2.0, 1.0)
+        .with_limits([1.0, 20.0], 0.8)
+        .with_integral(0.4, 3.0);
+    cost("Flight::step", |i| {
+        let mut motion = BodyState::at_rest(Pose::new(turns[i], Rotation::identity()));
+        motion.velocity = turns[63 - i];
+        let goal = Goal {
+            jerk: turns[63 - i],
+            ..Goal::hold(Vector3::zeros(), 0.5)
+        };
+        flight.step(&Flying { goal, motion }, Elapsed::seconds(0.01))
+    });
+    let four = Mixer::new(&Rotors::<f32, 4>::ring(0.12, 0.785, 0.015, [0.1, 5.0]));
+    let eight = Mixer::new(&Rotors::<f32, 8>::ring(0.12, 0.0, 0.015, [0.1, 2.5]));
+    let (easy, hard) = (0.05, 0.6);
+    cost("Mixer::mix, 4 rotors", |i| {
+        four.mix(9.8, &(turns[i] * easy))
+    });
+    cost("the same at their limits", |i| {
+        four.mix(18.0, &(turns[i] * hard))
+    });
+    cost("Mixer::mix, 8 rotors", |i| {
+        eight.mix(9.8, &(turns[i] * easy))
+    });
+    cost("the same at their limits", |i| {
+        eight.mix(18.0, &(turns[i] * hard))
+    });
 }
 
 /// A motion sensor at 1000 readings per second together with a satellite receiver.

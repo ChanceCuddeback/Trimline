@@ -107,7 +107,7 @@ mod learning;
 mod state;
 
 pub use alignment::{Aligned, Aligner, Compass};
-pub use earth::{EARTH_RATE, Geodetic, gravity};
+pub use earth::{EARTH_RATE, Geodetic, Site, gravity};
 pub use increment::{Increment, Integrator};
 pub use learning::{LearningNavigator, LearningState, source};
 use nalgebra::{Matrix3, SMatrix, SVector, Vector3, Vector6};

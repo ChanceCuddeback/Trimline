@@ -70,6 +70,11 @@ pub trait Trajectory<T, const N: usize> {
     ///
     /// `None` if the time is NaN, or if there is nothing in it.
     fn sample(&self, time: T) -> Option<Moment<T, N>>;
+
+    /// How fast the acceleration changes `time` seconds after the start, in m/s³. 0 before the start and after the end.
+    ///
+    /// Something that has to lean to speed up, such as a drone, needs it to know how fast to turn. `None` as for [`sample`](Self::sample).
+    fn jerk(&self, time: T) -> Option<SVector<T, N>>;
 }
 
 /// `time` if it is between 0 and `duration`, or else the closest one that is. `None` for NaN.
@@ -233,6 +238,23 @@ impl<T: Real, const N: usize> Trajectory<T, N> for Line<T, N> {
             acceleration: self.direction * acceleration,
         })
     }
+    fn jerk(&self, time: T) -> Option<SVector<T, N>> {
+        let time = within(time, self.duration)?;
+        // It is the same forwards and backwards, because time and acceleration both change their sign.
+        let time = FloatCore::min(time, self.duration - time);
+        if self.blend <= T::zero() || time <= T::zero() {
+            return Some(SVector::zeros());
+        }
+        let jerk = self.acceleration / self.blend;
+        let now = if time < self.blend {
+            jerk
+        } else if time >= self.ramp - self.blend && time < self.ramp {
+            -jerk
+        } else {
+            T::zero()
+        };
+        Some(self.direction * now)
+    }
 }
 
 /// The smoothest simple way between two motions, in a given time.
@@ -310,6 +332,16 @@ impl<T: Real, const N: usize> Trajectory<T, N> for Quintic<T, N> {
             acceleration: acceleration / (self.duration * self.duration),
         })
     }
+    fn jerk(&self, time: T) -> Option<SVector<T, N>> {
+        let part = within(time, self.duration)? / self.duration;
+        if part <= T::zero() || part >= T::one() {
+            return Some(SVector::zeros());
+        }
+        let [_, _, _, d, e, f] = &self.coefficients;
+        let k = |factor: f64| real::<T>(factor);
+        let jerk = (f * (k(60.0) * part) + e * k(24.0)) * part + d * k(6.0);
+        Some(jerk / (self.duration * self.duration * self.duration))
+    }
 }
 
 /// Up to `K` trajectories, one after the other.
@@ -373,5 +405,18 @@ impl<T: Real, const N: usize, S: Trajectory<T, N>, const K: usize> Trajectory<T,
         }
         // NaN comes here too, and stays one.
         last.and_then(|(part, duration)| part.sample(left + duration))
+    }
+
+    fn jerk(&self, time: T) -> Option<SVector<T, N>> {
+        let (mut left, mut last) = (time, None);
+        for part in self.parts.iter().flatten() {
+            let duration = part.duration();
+            if left < duration {
+                return part.jerk(left);
+            }
+            left -= duration;
+            last = Some((part, duration));
+        }
+        last.and_then(|(part, duration)| part.jerk(left + duration))
     }
 }

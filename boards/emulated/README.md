@@ -66,6 +66,16 @@ Bodies and pointing, with an inertia that has numbers outside of the diagonal:
 The emulator counts instructions, not clock cycles. A Cortex-M4F needs one cycle for most of them and up to 14 for some, and slow flash adds to that. Expect one to two
 times as many cycles. A chip without a floating point unit needs many times more.
 
+## Flight
+
+| | Usually | At most |
+|---|---|---|
+| `Flight::step` | 990 | 990 |
+| `Mixer::mix`, 4 rotors | 2 000 | 3 900 at their limits |
+| the same, 8 rotors | 5 500 | 31 000 at their limits |
+
+With `Pointing` and four rotors, a drone that decides 1000 times per second about its motors, and 200 times about where to go, needs 3 million instructions per second. That is about 2 to 4 % of a chip with 168 MHz.
+
 ## Guidance
 
 Counted in the same way.

@@ -19,13 +19,14 @@ download = ["mujoco-rs/download-static-mujoco"]
 surf = ["dep:crabsurf", "dep:embassy-time"]
 
 [dependencies]
-crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "e15a06190c7cb5774f375247ad4421b54237cdeb", features = ["sim"], optional = true }
+crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "2cab07a1256fd3a77842b608052c98fb038997f3", features = ["sim"], optional = true }
 embassy-time = { version = "0.5", optional = true }
 mujoco-rs = "=7.2.1"
 thiserror = "2"
 trimline = { path = "../crates/trimline" }
 
 [dev-dependencies]
+trimline-lab = { path = "../crates/trimline-lab" }
 critical-section = { version = "1", features = ["std"] }
 embassy-executor = "0.10"
 embassy-futures = "0.1"

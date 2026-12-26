@@ -34,13 +34,16 @@ fn panic(info: &PanicInfo) -> ! {
 /// The emulated processor takes 32 ns for each instruction, and its timer counts with 25 MHz. So a count is
 /// 1.25 instructions.
 fn cost<T>(what: &str, mut work: impl FnMut(usize) -> T) {
-    let mut total = 0;
+    let (mut total, mut most) = (0, 0);
     for i in 0..64 {
         let start = SYST::get_current();
         black_box(work(black_box(i)));
-        total += (start.wrapping_sub(SYST::get_current())) & 0x00FF_FFFF;
+        let count = (start.wrapping_sub(SYST::get_current())) & 0x00FF_FFFF;
+        total += count;
+        most = most.max(count);
     }
-    hprintln!("{:>7} instructions: {}", total * 10 / 8 / 64, what);
+    let (usual, most) = (total * 10 / 8 / 64, most * 10 / 8);
+    hprintln!("{:>7} instructions, {:>7} at most: {}", usual, most, what);
 }
 
 #[entry]
@@ -90,7 +93,15 @@ fn main() -> ! {
 
     hprintln!("AttitudeFilter");
     let mut filter = AttitudeFilter::new(Noise::default());
-    cost("step", |i| {
+    // So that it has noticed that the board lies still, and learns from that.
+    let still = Imu::from_dps_and_g([0.0; 3], [0.1, 0.0, 1.0]);
+    for _ in 0..200 {
+        filter.step(&still, Elapsed::seconds(0.005));
+    }
+    cost("step, at rest", |_| {
+        filter.step(&still, Elapsed::seconds(0.005))
+    });
+    cost("step, in motion", |i| {
         let gyro = [turns[i].x, turns[i].y, turns[i].z];
         filter.step(
             &Imu::from_dps_and_g(gyro, [0.1, 0.0, 1.0]),

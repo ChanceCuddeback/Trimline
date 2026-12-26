@@ -80,7 +80,7 @@
 //! # Where it comes from
 //!
 //! The equations are those of Paul D. Groves, "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems", 2nd edition, for the axes of the Earth. His own filter with
-//! 15 states, written anew, is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
+//! 15 states is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
 //! them. And it carries the square root of the covariance, so that `f32` is enough.
 
 mod earth;

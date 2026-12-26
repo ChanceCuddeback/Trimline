@@ -177,7 +177,7 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 ///
 /// # What it costs
 ///
-/// With 27 errors, it needs a chip with 256 KB of memory, and a fix takes about four times as long as without learning. With 15, it fits into 128 KB, and on recorded flights it is almost as good.
+/// With 27 errors, it needs a chip with 256 KB of memory, and a fix takes about four times as long as without learning. With 15 or 18, it fits into 128 KB, and on recorded flights it is almost as good.
 /// See `boards/emulated` for the figures.
 ///
 /// `S` is the number of sources: [`source::OWN`], and one more for each kind of noise of your own sensors. `N` and `K` are as for the [`Navigator`].

@@ -6,12 +6,11 @@ go, and how to get there.
 It belongs to a family of libraries:
 
 - **[Skeg](https://github.com/ChanceCuddeback/Skeg)** has the math of control and estimation, for any system.
-- **Trimline** adds what is special about a body in space: rotations and poses, motion sensors, attitude, pointing,
+- **Trimline** adds what is special about a body in space: rotations and poses, motion sensors, attitude, navigation, pointing,
   guidance and planning.
 - **[Surf](https://github.com/ChanceCuddeback/Surf)** runs both on real hardware, and moves the data.
 
-> **Status:** just begun. The API will change, and it has not run on real hardware yet. Navigation is still missing: it knows how something is
-> turned, but nothing in here works out where it is from satellites, wheels or cameras.
+> **Status:** just begun. The API will change, and it has not run on real hardware yet.
 
 ## Where things are
 

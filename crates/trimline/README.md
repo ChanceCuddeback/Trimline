@@ -19,7 +19,7 @@ assert!((step[0] - 1.0).abs() < 1e-6 && step.fixed_rows::<3>(3).norm() < 1e-6);
 It adds to [Skeg](https://github.com/ChanceCuddeback/Skeg), which has filters and controllers for any system.
 [Surf](https://github.com/ChanceCuddeback/Surf) runs both on real hardware.
 
-> **Status:** just begun. The API will change. There is no navigation yet: nothing in here works out where something is.
+> **Status:** just begun. The API will change.
 
 ## What is in it
 
@@ -39,6 +39,7 @@ Then there are modules:
 |---|---|
 | `imu` | a reading of a motion sensor, and a calibration that somebody does by hand, without tools |
 | `attitude` | which way is up, from a gyroscope and an accelerometer, and parts for filters with a compass, a sun sensor or a camera |
+| `navigation` | where something is on the Earth, from a motion sensor and a satellite receiver, with a Kalman filter of 27 errors |
 | `body` | a rigid body: how forces and torques move something with a mass and an inertia, for simulations, planners and filters |
 | `pointing` | control of how a body is turned (`Pointing`), where one of its axes points (`aim`), and smooth large turns (`Slew`) |
 | `trajectory` | where to be at which time: straight lines with limits for speed, acceleration and jerk, and smooth ways between two motions |

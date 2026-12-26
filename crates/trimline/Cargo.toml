@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 readme = "README.md"
 keywords = ["robotics", "attitude", "lie-group", "guidance", "embedded"]
+# The data of Groves is only for the tests.
+exclude = ["tests/groves", "tests/groves.rs"]
 categories = ["science::robotics", "embedded", "no-std", "no-std::no-alloc"]
 
 [features]

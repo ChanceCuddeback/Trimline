@@ -17,6 +17,9 @@ use trimline::{
     guidance::{LegFollower, Pace, Path, PathFollower},
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
+    navigation::{
+        Fix, Geodetic, NavigationState, Navigator, Noise as MotionNoise, SensorErrors, Uncertainty,
+    },
     pointing::{Pointing, Slew, Target, Tracking, aim},
     skeg::{Controller, Elapsed},
     trajectory::{Limits, Line, Moment, Quintic, Trajectory},
@@ -108,6 +111,9 @@ fn main() -> ! {
             Elapsed::seconds(0.005),
         )
     });
+    navigation::<15>();
+    navigation::<21>();
+    navigation::<27>();
     bodies(&turns, &poses);
     guidance(&turns);
 
@@ -115,6 +121,37 @@ fn main() -> ! {
     loop {
         cortex_m::asm::wfi();
     }
+}
+
+/// A motion sensor at 1000 readings per second together with a satellite receiver.
+#[inline(never)]
+fn navigation<const N: usize>() {
+    hprintln!("Navigator with {} errors", N);
+    let place = Geodetic {
+        latitude: 0.58,
+        longitude: -1.95,
+        height: 340.0,
+    };
+    let start = NavigationState {
+        position: place.to_ecef(),
+        velocity: Vector3::zeros(),
+        orientation: place.level(),
+        sensor: SensorErrors::none(),
+    };
+    let mut navigator =
+        Navigator::<f32, N>::new(MotionNoise::default(), start, &Uncertainty::default());
+    let reading = Imu::from_dps_and_g([10.0, -5.0, 20.0], [0.1, 0.2, 1.0]);
+    let fix = Fix::new(place.to_ecef(), Vector3::zeros(), 1.5, 3.0, 0.1);
+    for _ in 0..300 {
+        navigator.step(&reading, Elapsed::seconds(0.001));
+    }
+    cost("step", |_| {
+        navigator.step(&reading, Elapsed::seconds(0.001)).is_some()
+    });
+    cost("receive, 0.1 s late", |_| {
+        navigator.receive(&fix, 0.1).is_some()
+    });
+    hprintln!("{:>7} bytes", size_of::<Navigator<f32, N>>());
 }
 
 /// Trajectories, paths and followers, between places that are a few m apart.

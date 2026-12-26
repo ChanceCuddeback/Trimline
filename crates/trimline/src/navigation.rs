@@ -1,0 +1,717 @@
+//! Where something is on the Earth, how it moves and how it is turned: a motion sensor (IMU) together with a satellite receiver.
+//!
+//! The motion sensor says how the body moves hundreds of times per second, but its errors add up to meters within seconds. The receiver is right to a few meters, a few times
+//! per second, and late. [`Navigator`] is an error-state Kalman filter that takes the best of both, and finds out what is wrong with the motion sensor on the way.
+//!
+//! ```
+//! use trimline::imu::{GRAVITY, Imu};
+//! use trimline::nalgebra::Vector3;
+//! use trimline::navigation::{Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors, Uncertainty};
+//! use trimline::skeg::{Controller, Elapsed};
+//!
+//! let place = Geodetic { latitude: 0.58, longitude: -1.95, height: 340.0 };
+//! // It stands level, and its x axis points to the east. A real one needs an `AttitudeFilter` and a compass for that.
+//! let start = NavigationState::<f32> {
+//!     position: place.to_ecef(),
+//!     velocity: Vector3::zeros(),
+//!     orientation: place.level(),
+//!     sensor: SensorErrors::none(),
+//! };
+//! let mut navigator = Navigator::<f32, 27>::new(Noise::default(), start, &Uncertainty::default());
+//!
+//! // On the ground, the table pushes against gravity.
+//! let reading = Imu { gyro: Vector3::zeros(), accel: Vector3::new(0.0, 0.0, GRAVITY as f32) };
+//! for i in 0..1000 {
+//!     let now = navigator.step(&reading, Elapsed::seconds(0.004)).ok_or("a reading that makes no sense")?;
+//!     assert!((now.position - start.position).norm() < 1.0);
+//!     if i % 50 == 49 {
+//!         // This is where the receiver was 0.1 s ago.
+//!         let fix = Fix::new(place.to_ecef(), Vector3::zeros(), 1.5, 3.0, 0.1);
+//!         navigator.receive(&fix, 0.1).ok_or("too late")?;
+//!     }
+//! }
+//! # Ok::<(), &str>(())
+//! ```
+//!
+//! # What it estimates
+//!
+//! 27 errors: those of the turn, the velocity, the position, and for both sensors those of the offsets, the scales and the angles between their axes. See
+//! [`NavigationState`] for the order. The size is a parameter, so a chip that cannot afford them leaves out the skews (`Navigator<f32, 21>`), or the scales too (15). Give it more
+//! [`Noise`] then, to make up for what it does not know.
+//!
+//! Positions, velocities and directions are along the axes of the Earth (ECEF). [`Geodetic`] converts from and to latitude, longitude and height, and
+//! [`Geodetic::level`] from and to the axes of a map.
+//!
+//! # What it needs
+//!
+//! - **A start.** It has to know where it is and how it is turned, roughly. A heading that is off by 40° is fine if you say so in
+//!   [`Uncertainty`] and the drone flies around soon. If nobody has any idea of it, the equations are wrong, so get one from a compass or from a short flight straight on.
+//!   [`AttitudeFilter`](crate::attitude::AttitudeFilter) tells what is up.
+//! - **All readings of the motion sensor,** as fast as it has them. They get added up with the corrections for [coning and sculling](Integrator), and only 50 times per second, the
+//!   filter does its large calculations.
+//! - **Movement.** What is wrong with the sensor only shows if it is pushed and turned. A drone that hovers learns nothing about its heading from satellites, nor about
+//!   the scales of the gyroscope. [`Navigator::estimate`] tells what is known. One that flies bends and speeds up learns both.
+//!
+//! # How exact it is
+//!
+//! In simulations of a drone that flies around with up to 10 m/s, with a cheap sensor that nobody calibrated, and a receiver that is off by 1.5 m to each side and by 3 m in height, five times per second:
+//!
+//! | | Typical error after 30 s |
+//! |---|---|
+//! | position | 0.4 m |
+//! | velocity | 0.08 m/s |
+//! | tilt and heading together | 0.35° |
+//! | position after 20 s without satellites | 7 m |
+//!
+//! It claims just that. A real receiver is worse, because its errors last, see below.
+//!
+//! # What it costs
+//!
+//! With 27 errors, 7 KB of memory, and about 340 000 instructions for each of the 50 large steps per second. That is 2 to 4 ms on a chip with 168 MHz. So run it next to the loop that keeps a drone
+//! level, and not in it. `boards/emulated` has the figures for the smaller ones.
+//!
+//! # What it does not do
+//!
+//! - It takes positions and velocities from a receiver, and not the distances to each satellite. So it needs at least four of them for any help.
+//! - The errors of a receiver last for minutes, but the filter believes that each fix has a new one. After standing still for a while, it claims to know the position
+//!   better than it does. Give it a larger `sigma` than the receiver claims, or fewer fixes.
+//! - Compass, barometer and camera: [`Navigator::see`] takes a known direction, and [`Navigator::correct`] anything else, if you work out how it depends on the state.
+//!
+//! # Where it comes from
+//!
+//! The equations are those of Paul D. Groves, "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems", 2nd edition, for the axes of the Earth. His own filter with
+//! 15 states, written anew, is a test for this one, on his data. The differences: errors of the turn are about the axes of the body, as for every [`Rotation`]. There are more of
+//! them. And it carries the square root of the covariance, so that `f32` is enough.
+
+mod earth;
+mod increment;
+mod state;
+
+pub use earth::{EARTH_RATE, Geodetic, gravity};
+pub use increment::{Increment, Integrator};
+use nalgebra::{Matrix3, SMatrix, SVector, Vector3, Vector6};
+use skeg::{
+    Controller, Elapsed,
+    kalman::{Estimate, Offset, Prediction, RootEstimate, Verdict},
+    manifold::Manifold,
+    real::{Real, all_finite, real},
+};
+use state::{
+    ACCEL_OFFSET, ACCEL_SCALE, ACCEL_SKEW, GYRO_OFFSET, POSITION, TURN, VELOCITY, sensitivity, wide,
+};
+pub use state::{NavigationState, SensorErrors};
+
+use crate::{Rotation, imu::Imu, series::cross_matrix, time::micros};
+
+/// How far the motion sensor can be trusted.
+///
+/// The [default](Self::default) suits the cheap chips of small drones. It is a few times more than what their datasheets say, because of vibration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Noise<T> {
+    /// How much the gyroscope scatters, in rad/s/√Hz. After a second, the angle is off by about this many radians.
+    pub gyro: T,
+    /// How much the accelerometer scatters, in m/s²/√Hz. After a second, the velocity is off by about this many m/s.
+    pub accel: T,
+    /// How fast the gyroscope's offset wanders, in rad/s²/√Hz.
+    pub gyro_drift: T,
+    /// How fast the accelerometer's offset wanders, in m/s³/√Hz.
+    pub accel_drift: T,
+}
+
+impl<T: Real> Default for Noise<T> {
+    /// 0.0005 rad/s/√Hz, 0.01 m/s²/√Hz, 0.000 02 rad/s²/√Hz and 0.001 m/s³/√Hz.
+    fn default() -> Self {
+        Self {
+            gyro: real(0.000_5),
+            accel: real(0.01),
+            gyro_drift: real(0.000_02),
+            accel_drift: real(0.001),
+        }
+    }
+}
+
+/// How far off the start usually is: standard deviations on each axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Uncertainty<T> {
+    /// In m.
+    pub position: T,
+    /// In m/s.
+    pub velocity: T,
+    /// How far up may be off, in rad.
+    pub tilt: T,
+    /// The same for the direction on the map, in rad.
+    pub heading: T,
+    /// In m/s².
+    pub accel_offset: T,
+    /// In rad/s.
+    pub gyro_offset: T,
+    /// As a part of 1, for both sensors.
+    pub scale: T,
+    /// How far the axes are from right angles, in rad, for both sensors.
+    pub skew: T,
+}
+
+impl<T: Real> Default for Uncertainty<T> {
+    /// 5 m, 0.5 m/s, 2°, 10°, 0.2 m/s², 0.01 rad/s, 1 % and 0.01 rad.
+    fn default() -> Self {
+        Self {
+            position: real(5.0),
+            velocity: real(0.5),
+            tilt: real(0.035),
+            heading: real(0.175),
+            accel_offset: real(0.2),
+            gyro_offset: real(0.01),
+            scale: real(0.01),
+            skew: real(0.01),
+        }
+    }
+}
+
+/// What a satellite receiver says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+    ))
+)]
+pub struct Fix<T> {
+    /// Where its antenna is, in m from the center of the Earth. See [`Geodetic::to_ecef`].
+    pub position: Vector3<f64>,
+    /// How fast that moves over the ground, in m/s along the axes of the Earth.
+    pub velocity: Vector3<T>,
+    /// The standard deviations of the position to the east, to the north and upwards, in m.
+    pub position_sigma: Vector3<T>,
+    /// The same for the velocity, in m/s.
+    pub velocity_sigma: Vector3<T>,
+}
+
+impl<T: Real> Fix<T> {
+    /// A fix that is off by `across` m to each side and by `upwards` m in height, and whose velocity is off by `speed` m/s on each axis.
+    #[must_use]
+    pub const fn new(
+        position: Vector3<f64>,
+        velocity: Vector3<T>,
+        across: T,
+        upwards: T,
+        speed: T,
+    ) -> Self {
+        Self {
+            position,
+            velocity,
+            position_sigma: Vector3::new(across, across, upwards),
+            velocity_sigma: Vector3::new(speed, speed, speed),
+        }
+    }
+}
+
+/// Where something is right now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: Real + serde::Deserialize<'de>"
+    ))
+)]
+pub struct Whereabouts<T> {
+    /// In m from the center of the Earth.
+    pub position: Vector3<f64>,
+    /// Over the ground, in m/s along the axes of the Earth.
+    pub velocity: Vector3<T>,
+    /// Turns directions as the body sees them into those of the Earth.
+    pub orientation: Rotation<T>,
+    /// How fast it turns about its own axes, in rad/s, corrected.
+    pub rate: Vector3<T>,
+}
+
+/// Where it was, for fixes that come late.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: Real + serde::Deserialize<'de>"
+    ))
+)]
+struct Past<T> {
+    /// When, in µs since the start.
+    micros: u64,
+    position: Vector3<f64>,
+    velocity: Vector3<T>,
+    orientation: Rotation<T>,
+    rate: Vector3<T>,
+}
+
+/// What a [`Navigator`] knows.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: Real + serde::Deserialize<'de>"
+    ))
+)]
+pub struct NavigatorState<T, const N: usize, const K: usize> {
+    /// At the end of the last large step.
+    known: RootEstimate<T, N, NavigationState<T>>,
+    /// When that was, in µs since the start.
+    micros: u64,
+    /// What has been felt since then, corrected, and the plain sum of the readings.
+    recent: Integrator<T>,
+    raw: Imu<T>,
+    /// The last turning rate, corrected.
+    rate: Vector3<T>,
+    /// The ends of the last large steps, the newest one last.
+    past: heapless::Vec<Past<T>, K>,
+}
+
+/// An error-state Kalman filter for a motion sensor and a satellite receiver. See the [module docs](self).
+///
+/// `N` is how many errors it estimates: 15, 21 or 27. `K` is how many large steps it remembers for fixes that come late. With 50 of them per second, 16 are enough for
+/// 0.3 s, which is more than usual receivers need.
+#[derive(Clone, Debug)]
+#[doc(alias = "INS")]
+#[doc(alias = "GNSS")]
+#[doc(alias = "GPS")]
+#[doc(alias = "ESKF")]
+pub struct Navigator<T, const N: usize, const K: usize = 16> {
+    noise: Noise<T>,
+    /// In seconds.
+    interval: T,
+    antenna: Vector3<T>,
+    gate: Option<T>,
+    state: NavigatorState<T, N, K>,
+}
+
+impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
+    /// Starts here, give or take `uncertainty`.
+    #[must_use]
+    pub fn new(noise: Noise<T>, start: NavigationState<T>, uncertainty: &Uncertainty<T>) -> Self {
+        const {
+            assert!(
+                N == 15 || N == 21 || N == 27,
+                "a navigator has 15, 21 or 27 errors"
+            );
+            assert!(K >= 2, "it has to remember at least two steps");
+        }
+        let square = |x: T| x * x;
+        // Up, as the body sees it. The ellipsoid makes less than 0.2° of difference.
+        let up = start
+            .orientation
+            .inverse()
+            .act(&start.position.normalize().map(real::<T>));
+        let vertical = up * up.transpose();
+        let level = Matrix3::identity() - vertical;
+        let turn = level * square(uncertainty.tilt) + vertical * square(uncertainty.heading);
+        let mut covariance = SMatrix::<T, N, N>::zeros();
+        covariance
+            .fixed_view_mut::<3, 3>(TURN, TURN)
+            .copy_from(&turn);
+        let others = [
+            uncertainty.velocity,
+            uncertainty.position,
+            uncertainty.accel_offset,
+            uncertainty.gyro_offset,
+            uncertainty.scale,
+            uncertainty.scale,
+            uncertainty.skew,
+            uncertainty.skew,
+        ];
+        for i in VELOCITY..N {
+            covariance[(i, i)] = square(others[i / 3 - 1]);
+        }
+        Self {
+            noise,
+            interval: real(0.02),
+            antenna: Vector3::zeros(),
+            gate: None,
+            state: NavigatorState {
+                known: RootEstimate::new(Estimate::new(start, covariance)),
+                micros: 0,
+                recent: Integrator::new(),
+                raw: Imu {
+                    gyro: Vector3::zeros(),
+                    accel: Vector3::zeros(),
+                },
+                rate: Vector3::zeros(),
+                past: heapless::Vec::new(),
+            },
+        }
+    }
+
+    /// Where the antenna of the receiver is, seen from the motion sensor, in m along the axes of the body. It is at the same place unless you say so.
+    ///
+    /// Every turn of the body moves an antenna that is somewhere else.
+    #[must_use]
+    pub const fn with_antenna(mut self, antenna: Vector3<T>) -> Self {
+        self.antenna = antenna;
+        self
+    }
+
+    /// Does the large calculations every so many seconds. It is 0.02 unless you change it. More than 0.05 makes it less precise.
+    ///
+    /// # Panics
+    ///
+    /// If that is not above 0.
+    #[must_use]
+    pub fn with_interval(mut self, seconds: T) -> Self {
+        assert!(seconds > T::zero(), "an interval must be above 0");
+        self.interval = seconds;
+        self
+    }
+
+    /// Ignores fixes that are further off than so many standard deviations, such as 5. It takes all of them unless you say so.
+    ///
+    /// If it is wrong and very sure about it, it ignores what is right. So watch the [verdicts](Self::receive), and start anew if many in a row are not accepted.
+    #[must_use]
+    pub const fn with_gate(mut self, sigmas: T) -> Self {
+        self.gate = Some(sigmas);
+        self
+    }
+
+    /// What it knows about all errors, and how sure it is. This is from the end of the last large step, up to an interval ago.
+    #[must_use]
+    pub const fn estimate(&self) -> &Estimate<T, N, NavigationState<T>> {
+        self.state.known.estimate()
+    }
+
+    /// Where it is at the last reading.
+    #[must_use]
+    pub fn now(&self) -> Whereabouts<T> {
+        let known = &self.estimate().mean;
+        let recent = self.state.recent.sum();
+        let here = if recent.seconds > T::zero() {
+            known.moved(recent)
+        } else {
+            *known
+        };
+        Whereabouts {
+            position: here.position,
+            velocity: here.velocity,
+            orientation: here.orientation,
+            rate: self.state.rate,
+        }
+    }
+
+    /// Brings the filter to the time of the last reading.
+    fn advance(&mut self) {
+        let state = &mut self.state;
+        let zero = Vector3::zeros();
+        let raw = Imu {
+            gyro: zero,
+            accel: zero,
+        };
+        let raw = core::mem::replace(&mut state.raw, raw);
+        let increment = state.recent.take();
+        let known = &state.known.estimate().mean;
+        let step = known.step(&increment, &raw, &self.noise);
+        state.known = state.known.moved(&step);
+        state.micros += micros(increment.seconds);
+        if state.past.is_full() {
+            state.past.remove(0);
+        }
+        let here = Self::remember(state);
+        // There is room, because the oldest one is gone.
+        let _ = state.past.push(here);
+    }
+
+    /// What to remember of the present.
+    fn remember(state: &NavigatorState<T, N, K>) -> Past<T> {
+        let known = &state.known.estimate().mean;
+        Past {
+            micros: state.micros,
+            position: known.position,
+            velocity: known.velocity,
+            orientation: known.orientation,
+            rate: state.rate,
+        }
+    }
+
+    /// Where it was `age` seconds before the last reading. `None` if that is too long ago.
+    fn at(&self, age: T) -> Option<Past<T>> {
+        let state = &self.state;
+        let now = state.micros + micros(state.recent.sum().seconds);
+        let when = now.checked_sub(micros(age))?;
+        let after = state.past.iter().position(|past| past.micros > when);
+        let (from, to) = if let Some(after) = after {
+            // Between two of them.
+            (state.past[after.checked_sub(1)?], state.past[after])
+        } else {
+            let here = Self::remember(state);
+            if when == here.micros || state.recent.sum().seconds <= T::zero() {
+                return Some(here);
+            }
+            // Since the last large step.
+            let last = self.now();
+            let to = Past {
+                micros: now,
+                position: last.position,
+                velocity: last.velocity,
+                orientation: last.orientation,
+                rate: last.rate,
+            };
+            (here, to)
+        };
+        // Neither is longer than a few seconds, so that an `f32` has enough digits.
+        let seconds = |micros: u64| real::<T>(micros as f64 * 1e-6);
+        let (whole, some) = (
+            seconds(to.micros - from.micros),
+            seconds(when - from.micros),
+        );
+        let part = some / whole;
+        let faster = to.velocity - from.velocity;
+        let half = real::<T>(0.5);
+        let turn = (from.orientation.inverse() * to.orientation).log();
+        Some(Past {
+            micros: when,
+            position: from.position + wide(&((from.velocity + faster * (part * half)) * some)),
+            velocity: from.velocity + faster * part,
+            orientation: from.orientation * Rotation::exp(&(turn * part)),
+            rate: from.rate + (to.rate - from.rate) * part,
+        })
+    }
+
+    /// How errors of the filter's state show in a moment before it, or shortly after it: those of the position, the velocity, and the turn about the axes that the
+    /// body had then.
+    fn seen_from(&self, then: &Past<T>) -> SMatrix<T, 9, N> {
+        let known = &self.estimate().mean;
+        let micros = self.state.micros as f64 - then.micros as f64;
+        let lag = real::<T>(micros * 1e-6);
+        let half = real::<T>(0.5);
+        let fall = gravity(&known.position.map(real::<T>)) * lag;
+        // What the accelerometer added since then.
+        let faster = known.velocity - then.velocity - fall;
+        let moved = (known.position - then.position).map(real::<T>);
+        let further = moved - (then.velocity + fall * half) * lag;
+        let turned = known.orientation.matrix();
+        // The body turned meanwhile, so what is wrong with the accelerometer pushed along the axes in the middle.
+        let turn = (then.orientation.inverse() * known.orientation).log();
+        let middle = then.orientation * Rotation::exp(&(turn * half));
+        let mut accel = sensitivity(&known.sensor.accel_matrix, &middle.inverse().act(&faster));
+        accel[0] *= lag;
+
+        let mut seen = SMatrix::<T, 9, N>::zeros();
+        let mut put = |row: usize, column: usize, block: Matrix3<T>| {
+            if column + 3 <= N {
+                seen.fixed_view_mut::<3, 3>(row, column).copy_from(&block);
+            }
+        };
+        let one = Matrix3::identity();
+        put(0, POSITION, one);
+        put(0, VELOCITY, one * -lag);
+        put(0, TURN, cross_matrix(&(further - faster * lag)) * turned);
+        put(3, VELOCITY, one);
+        put(3, TURN, cross_matrix(&faster) * turned);
+        let columns = [ACCEL_OFFSET, ACCEL_SCALE, ACCEL_SKEW];
+        for (by, column) in accel.into_iter().zip(columns) {
+            let by = middle.matrix() * by;
+            put(0, column, by * (half * lag));
+            put(3, column, -by);
+        }
+        put(6, TURN, then.orientation.inverse().matrix() * turned);
+        put(6, GYRO_OFFSET, known.sensor.gyro_matrix * lag);
+        seen
+    }
+
+    /// Uses a fix of the satellite receiver that was true `age` seconds before the last reading of the motion sensor. Cheap receivers take 0.1 to 0.2 s. Find out what yours
+    /// needs: 0.1 s at 10 m/s is 1 m.
+    ///
+    /// The verdict tells how well it fitted. `None` if it is older than what the filter remembers, or if a number makes no sense. Nothing changes then.
+    pub fn receive(&mut self, fix: &Fix<T>, age: T) -> Option<Verdict<T>> {
+        let is_valid = age >= T::zero()
+            && all_finite(&fix.position)
+            && all_finite(&fix.velocity)
+            && [fix.position_sigma, fix.velocity_sigma]
+                .iter()
+                .all(|sigma| sigma.iter().all(|x| *x > T::zero()));
+        if !is_valid {
+            return None;
+        }
+        let then = self.at(age)?;
+        let turned = then.orientation.matrix();
+        let swing = then.rate.cross(&self.antenna);
+        let position = (fix.position - then.position).map(real::<T>);
+        let position = position - turned * self.antenna;
+        let velocity = fix.velocity - then.velocity - turned * swing;
+        let residual = Vector6::from_fn(|i, _| if i < 3 { position[i] } else { velocity[i - 3] });
+
+        let seen = self.seen_from(&then);
+        let turn = seen.fixed_view::<3, N>(6, 0);
+        let mut jacobian = seen.fixed_view::<6, N>(0, 0).into_owned();
+        let levers = [
+            turned * cross_matrix(&self.antenna),
+            turned * cross_matrix(&swing),
+        ];
+        for (row, lever) in [0, 3].into_iter().zip(levers) {
+            let mut rows = jacobian.fixed_view_mut::<3, N>(row, 0);
+            rows -= lever * turn;
+        }
+        // The offset of the gyroscope also makes the antenna swing.
+        let by_rate =
+            turned * cross_matrix(&self.antenna) * self.estimate().mean.sensor.gyro_matrix;
+        let mut rows = jacobian.fixed_view_mut::<3, 3>(3, GYRO_OFFSET);
+        rows += by_rate;
+
+        let level = Geodetic::from_ecef(&then.position).level::<T>().matrix();
+        let mut noise = SMatrix::<T, 6, 6>::zeros();
+        for (i, sigma) in [fix.position_sigma, fix.velocity_sigma].iter().enumerate() {
+            let squares = Matrix3::from_diagonal(&sigma.component_mul(sigma));
+            noise
+                .fixed_view_mut::<3, 3>(3 * i, 3 * i)
+                .copy_from(&(level * squares * level.transpose()));
+        }
+        Some(self.correct(residual, jacobian, noise))
+    }
+
+    /// Uses a direction that is known, such as that of the Earth's magnetic field from a compass. `seen` is along the axes of the body and `known` along those of the Earth. Both have the length
+    /// 1, and `sigma` is how far `seen` is off, in rad.
+    ///
+    /// It takes it for the end of the last large step, which is up to an interval ago. [`Geodetic::level`] turns a direction on a map into one along the axes of the Earth.
+    pub fn see(&mut self, seen: &Vector3<T>, known: &Vector3<T>, sigma: T) -> Verdict<T> {
+        let expected = self.estimate().mean.orientation.inverse().act(known);
+        let mut jacobian = SMatrix::<T, 3, N>::zeros();
+        jacobian
+            .fixed_view_mut::<3, 3>(0, TURN)
+            .copy_from(&cross_matrix(&expected));
+        self.correct(
+            seen - expected,
+            jacobian,
+            Matrix3::identity() * (sigma * sigma),
+        )
+    }
+
+    /// Uses anything else that depends on the state at the end of the last large step, see [`estimate`](Self::estimate): how far a reading is from what that state
+    /// predicts, how it changes with each number of a [step](NavigationState#steps), and the covariance of its noise.
+    pub fn correct<const M: usize>(
+        &mut self,
+        residual: SVector<T, M>,
+        jacobian: SMatrix<T, M, N>,
+        noise: SMatrix<T, M, M>,
+    ) -> Verdict<T> {
+        let before = self.estimate().mean;
+        let correction = Prediction::from_root(&self.state.known)
+            .with_gate(self.gate)
+            .correct(residual, jacobian, noise, &mut Offset::default());
+        let verdict = correction.fused().verdict;
+        if !(verdict.accepted && correction.fused().estimate.mean.is_finite()) {
+            return Verdict {
+                accepted: false,
+                ..verdict
+            };
+        }
+        // What it remembers was wrong in the same way.
+        let step: SVector<T, N> = correction.fused().estimate.mean.minus(&before);
+        for i in 0..self.state.past.len() {
+            let change = self.seen_from(&self.state.past[i]) * step;
+            let part = |row: usize| change.fixed_rows::<3>(row).into_owned();
+            let past = &mut self.state.past[i];
+            past.position += wide(&part(0));
+            past.velocity += part(3);
+            past.orientation = past.orientation * Rotation::exp(&part(6));
+            past.rate -= before.sensor.gyro_matrix * step.fixed_rows::<3>(GYRO_OFFSET);
+        }
+        self.state.known = correction.known();
+        verdict
+    }
+}
+
+impl<T: Real, const N: usize, const K: usize> Controller for Navigator<T, N, K> {
+    type Scalar = T;
+    type Input = Imu<T>;
+    type Output = Whereabouts<T>;
+    type State = NavigatorState<T, N, K>;
+
+    /// Uses a reading of the motion sensor that is the average since the last one, and says where it is now. [`Elapsed::give_or_take`] makes no difference.
+    ///
+    /// `None` if a number or the time makes no sense. Then nothing changes, and the time to the next reading counts from the last one that was used.
+    fn step(&mut self, reading: &Imu<T>, time: Elapsed<T>) -> Option<Whereabouts<T>> {
+        if !(all_finite(&reading.gyro) && all_finite(&reading.accel) && time.is_valid()) {
+            return None;
+        }
+        let seconds = time.since_last;
+        let corrected = self.estimate().mean.sensor.correct(reading);
+        let state = &mut self.state;
+        state.rate = corrected.gyro;
+        state.recent.add(&corrected, seconds);
+        state.raw.gyro += reading.gyro * seconds;
+        state.raw.accel += reading.accel * seconds;
+        // Rounding must not make it wait for one more reading.
+        if state.recent.sum().seconds > self.interval * real(0.999) {
+            self.advance();
+        }
+        Some(self.now())
+    }
+
+    fn state(&self) -> Self::State {
+        self.state.clone()
+    }
+
+    fn restore(&mut self, state: Self::State) {
+        self.state = state;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How an error at some moment shows later on, and the other way round, has to fit together.
+    #[test]
+    fn errors_of_the_past_follow_from_those_of_now() {
+        let place = Geodetic {
+            latitude: 0.6,
+            longitude: -2.0,
+            height: 500.0,
+        };
+        let start = NavigationState::<f64> {
+            position: place.to_ecef(),
+            velocity: Vector3::new(12.0, -7.0, 3.0),
+            orientation: Rotation::exp(&Vector3::new(0.3, -0.2, 2.0)),
+            sensor: SensorErrors::none(),
+        };
+        let fly = |from: NavigationState<f64>| {
+            let mut all =
+                Navigator::<f64, 27, 16>::new(Noise::default(), from, &Uncertainty::default());
+            for i in 0..200 {
+                let t = f64::from(i) * 0.001;
+                let reading = Imu {
+                    gyro: Vector3::new(0.5, -0.4, 1.0),
+                    accel: Vector3::new(3.0 + 10.0 * t, -4.0, 14.0 - 20.0 * t),
+                };
+                all.step(&reading, Elapsed::seconds(0.001)).unwrap();
+            }
+            all
+        };
+        let known = fly(start);
+        for age in [0.0, 0.013, 0.1, 0.18] {
+            let then = known.at(age).unwrap();
+            let seen = known.seen_from(&then);
+            for column in (0..12).chain(15..18).chain(21..24) {
+                let small = 1e-3;
+                let mut change = SVector::<f64, 27>::zeros();
+                change[column] = small;
+                let other = fly(start.plus(&change));
+                let now: SVector<f64, 27> = other.estimate().mean.minus(&known.estimate().mean);
+                let past = other.at(age).unwrap();
+                let turn: Vector3<f64> = (then.orientation.inverse() * past.orientation).log();
+                let claimed = seen * now;
+                let position = past.position - then.position;
+                let velocity = past.velocity - then.velocity;
+                let off = [
+                    (claimed.fixed_rows::<3>(0) - position).norm(),
+                    (claimed.fixed_rows::<3>(3) - velocity).norm(),
+                    (claimed.fixed_rows::<3>(6) - turn).norm(),
+                ];
+                // 2 % of an error of 0.001.
+                assert!(off.iter().all(|off| *off < 2e-5), "{age} {column}: {off:?}");
+            }
+        }
+        assert_eq!(known.at(0.5), None);
+    }
+}

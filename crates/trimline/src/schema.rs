@@ -8,7 +8,9 @@ use postcard_schema::{
 use crate::{
     Heading, PlanarPose, Pose, Rotation,
     body::{BodyState, Wrench},
+    flight::Push,
     pointing::{Target, Tracking},
+    rotors::Drag,
 };
 
 /// Only stands in for a column of numbers.
@@ -44,6 +46,8 @@ describe! {
     BodyState { pose: Pose<T>, velocity: Numbers<T, 3>, rate: Numbers<T, 3> }
     Wrench { force: Numbers<T, 3>, torque: Numbers<T, 3> }
     Target { rotation: Rotation<T>, rate: Numbers<T, 3>, acceleration: Numbers<T, 3> }
+    Push { thrust: T, target: Target<T> }
+    Drag { across: T, along: T }
     Tracking { target: Target<T>, rotation: Rotation<T>, rate: Numbers<T, 3> }
 }
 

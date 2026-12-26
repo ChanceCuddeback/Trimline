@@ -1,9 +1,10 @@
 use core::f64::consts::FRAC_PI_2;
 
-use nalgebra::{ComplexField, Matrix3, RealField, Vector3};
+use nalgebra::{ComplexField, Matrix3, Quaternion, RealField, UnitQuaternion, Vector3};
 use skeg::real::{Real, real};
 
-use crate::Rotation;
+use super::Whereabouts;
+use crate::{Pose, Rotation, body::BodyState};
 
 /// How fast the Earth turns about its axis, in rad/s.
 pub const EARTH_RATE: f64 = 7.292_115e-5;
@@ -97,6 +98,74 @@ impl Geodetic {
         let about_x = Vector3::x() * (FRAC_PI_2 - self.latitude);
         // In `T`, because a unit quaternion needs no more digits.
         Rotation::exp(&about_z.map(real::<T>)) * Rotation::exp(&about_x.map(real::<T>))
+    }
+}
+
+/// A flat piece of the Earth around a place, for whatever stays close to it, such as [`Flight`](crate::flight::Flight).
+///
+/// Its axes are x to the east, y to the north and z up, in m from its origin. The Earth curves away below it: 1 km from the origin, it is 8 cm lower than this plane, and 10 km from there, 8 m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Site {
+    origin: Vector3<f64>,
+    /// From the axes of the site to those of the Earth.
+    level: Rotation<f64>,
+}
+
+impl Site {
+    /// Around this place.
+    #[must_use]
+    pub fn new(origin: &Geodetic) -> Self {
+        Self {
+            origin: origin.to_ecef(),
+            level: origin.level(),
+        }
+    }
+
+    /// The motion of a body as seen from here.
+    ///
+    /// ```
+    /// use trimline::{nalgebra::Vector3, navigation::{Geodetic, Site, Whereabouts}};
+    ///
+    /// let field = Geodetic { latitude: 0.58, longitude: -1.95, height: 340.0 };
+    /// let site = Site::new(&field);
+    /// // It hovers 20 m above the origin.
+    /// let drone = Whereabouts::<f32> {
+    ///     position: Geodetic { height: 360.0, ..field }.to_ecef(),
+    ///     velocity: Vector3::zeros(),
+    ///     orientation: field.level(),
+    ///     rate: Vector3::zeros(),
+    /// };
+    /// let motion = site.locate(&drone);
+    /// assert!((motion.pose.position - Vector3::new(0.0, 0.0, 20.0)).norm() < 1e-4);
+    /// assert!(motion.pose.rotation.log().norm() < 1e-6);
+    /// ```
+    #[must_use]
+    pub fn locate<T: Real>(&self, there: &Whereabouts<T>) -> BodyState<T> {
+        let down = self.level.inverse();
+        let (w, v) = down.quaternion();
+        let turn =
+            UnitQuaternion::new_normalize(Quaternion::from_parts(real::<T>(w), v.map(real::<T>)));
+        let turn = Rotation::from(turn);
+        BodyState {
+            pose: Pose::new(
+                down.act(&(there.position - self.origin)).map(real::<T>),
+                turn * there.orientation,
+            ),
+            velocity: turn.act(&there.velocity),
+            rate: there.rate,
+        }
+    }
+
+    /// Where a point of the site is, in m from the center of the Earth.
+    #[must_use]
+    pub fn to_ecef(&self, point: &Vector3<f64>) -> Vector3<f64> {
+        self.origin + self.level.act(point)
+    }
+
+    /// Turns directions of the site into those of the Earth. The same as [`Geodetic::level`] of its origin.
+    #[must_use]
+    pub const fn level(&self) -> &Rotation<f64> {
+        &self.level
     }
 }
 

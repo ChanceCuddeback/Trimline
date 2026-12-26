@@ -16,7 +16,8 @@ use trimline::{
     nalgebra::{Matrix3, SMatrix, SVector, UnitQuaternion, Vector3},
     navigation::{
         Aligned, Aligner, Compass, EARTH_RATE, Fix, Geodetic, Integrator, LearningNavigator,
-        NavigationState, Navigator, Noise, SensorErrors, Uncertainty, gravity, source,
+        NavigationState, Navigator, Noise, SensorErrors, Site, Uncertainty, Whereabouts, gravity,
+        source,
     },
 };
 
@@ -1734,4 +1735,35 @@ fn a_learning_navigator_ignores_what_makes_no_sense() {
     assert!(navigator.receive(&good, 100.0).is_none());
     assert!(navigator.receive(&good, -1.0).is_none());
     assert_eq!(navigator.state(), before);
+}
+
+#[test]
+fn a_site_is_a_flat_piece_of_the_earth() {
+    let site = Site::new(&PLACE);
+    // A bit to the north and to the east, and higher. The radii of the curves of the ellipsoid there are from the usual formulas.
+    let (e2, radius) = (6.694_379_990_14e-3, 6_378_137.0);
+    let w2 = 1.0 - e2 * PLACE.latitude.sin().powi(2);
+    let across = radius / w2.sqrt() + PLACE.height;
+    let along = radius * (1.0 - e2) / w2.powf(1.5) + PLACE.height;
+    let there = Geodetic {
+        latitude: PLACE.latitude + 50.0 / along,
+        longitude: PLACE.longitude + 30.0 / (across * PLACE.latitude.cos()),
+        height: PLACE.height + 12.0,
+    };
+    let turned = Rotation::exp(&Vector3::new(0.2, -0.1, 0.7));
+    let level = PLACE.level::<f64>();
+    let rate = Vector3::new(0.1, 0.2, 0.3);
+    let motion = site.locate(&Whereabouts {
+        position: there.to_ecef(),
+        velocity: level.act(&Vector3::new(1.0, 2.0, 3.0)),
+        orientation: level * turned,
+        rate,
+    });
+    let off = motion.pose.position - Vector3::new(30.0, 50.0, 12.0);
+    assert!(off.norm() < 1e-3, "{off}");
+    assert!((motion.velocity - Vector3::new(1.0, 2.0, 3.0)).norm() < 1e-9);
+    assert!(motion.pose.rotation.minus(&turned).norm() < 1e-9);
+    assert_eq!(motion.rate, rate);
+    let back = site.to_ecef(&motion.pose.position) - there.to_ecef();
+    assert!(back.norm() < 1e-6);
 }

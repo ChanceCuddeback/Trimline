@@ -1,0 +1,17 @@
+<!-- A drone of 0.8 kg on a field. Its rotors are not in here: the program works out what they and the air do. -->
+<mujoco model="drone">
+  <option timestep="0.001" integrator="RK4" gravity="0 0 -STRENGTH"/>
+  <worldbody>
+    <geom name="field" type="plane" size="50 50 1"/>
+    <body name="drone" pos="0 0 0.06">
+      <freejoint/>
+      <geom name="frame" type="box" size="0.10 0.10 0.03" mass="0.01"/>
+      <inertial pos="0 0 0" mass="0.8" diaginertia="0.0045 0.0050 0.0080"/>
+      <site name="chip"/>
+    </body>
+  </worldbody>
+  <sensor>
+    <gyro name="gyro" site="chip"/>
+    <accelerometer name="accel" site="chip"/>
+  </sensor>
+</mujoco>

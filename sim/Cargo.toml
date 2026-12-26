@@ -26,6 +26,7 @@ thiserror = "2"
 trimline = { path = "../crates/trimline" }
 
 [dev-dependencies]
+trimline-lab = { path = "../crates/trimline-lab" }
 critical-section = { version = "1", features = ["std"] }
 embassy-executor = "0.10"
 embassy-futures = "0.1"

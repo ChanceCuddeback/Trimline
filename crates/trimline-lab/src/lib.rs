@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod barometer;
 pub mod lineup;
 pub mod receiver;
 pub mod recording;

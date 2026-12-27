@@ -5,8 +5,8 @@ use trimline::navigation::{LearningNavigator, Navigator, Noise};
 use crate::{
     receiver::Receiver,
     trial::{
-        Airborne, Begin, Candidate, Estimator, FromNothing, Misled, Outages, ReceiverOnly,
-        Scenario, Unfiltered,
+        Airborne, Barometric, Begin, Candidate, Estimator, FromNothing, Misled, Outages,
+        ReceiverOnly, Scenario, Unfiltered,
     },
 };
 
@@ -179,6 +179,43 @@ pub const LEARNING_AIR_THIRTY: Candidate = Candidate {
     },
 };
 
+/// 15 errors, and that of a barometer.
+pub const PRESSED: Candidate = Candidate {
+    name: "16, barometer",
+    start: |begin| {
+        let navigator =
+            Navigator::<f32, 16>::new(Noise::default(), begin.state, &begin.uncertainty);
+        Box::new(Barometric(navigator))
+    },
+};
+
+/// The same, and it learns the noise.
+pub const LEARNING_PRESSED: Candidate = Candidate {
+    name: "16, learns, barometer",
+    start: |begin| {
+        let navigator = LearningNavigator::<f32, 16, 10>::new(begin.state, &begin.uncertainty);
+        Box::new(Barometric(navigator))
+    },
+};
+
+/// It learns, feels the air, and has a barometer.
+pub const LEARNING_AIR_PRESSED: Candidate = Candidate {
+    name: "19, learns, air and barometer",
+    start: |begin| {
+        let navigator = LearningNavigator::<f32, 19, 10>::new(begin.state, &begin.uncertainty);
+        Box::new(Airborne::new(Barometric(navigator)))
+    },
+};
+
+/// The same with all errors of the sensor.
+pub const LEARNING_AIR_PRESSED_THIRTY_ONE: Candidate = Candidate {
+    name: "31, learns, air and barometer",
+    start: |begin| {
+        let navigator = LearningNavigator::<f32, 31, 10>::new(begin.state, &begin.uncertainty);
+        Box::new(Airborne::new(Barometric(navigator)))
+    },
+};
+
 /// Everything is wrong by this factor: the noise of the motion sensor, and what the receiver claims.
 fn fixed(begin: &Begin, wrong: f32) -> Box<dyn Estimator> {
     let usual = Noise::default();
@@ -228,7 +265,7 @@ pub const TOO_CAREFUL_LEARNING: Candidate = Candidate {
 };
 
 /// All of them. [`TWENTY_SEVEN`] is what the others are compared with.
-pub const CANDIDATES: [Candidate; 16] = [
+pub const CANDIDATES: [Candidate; 20] = [
     RECEIVER,
     FIFTEEN,
     TWENTY_ONE,
@@ -241,6 +278,10 @@ pub const CANDIDATES: [Candidate; 16] = [
     AIR,
     LEARNING_AIR,
     LEARNING_AIR_THIRTY,
+    PRESSED,
+    LEARNING_PRESSED,
+    LEARNING_AIR_PRESSED,
+    LEARNING_AIR_PRESSED_THIRTY_ONE,
     TOO_SURE,
     TOO_SURE_LEARNING,
     TOO_CAREFUL,

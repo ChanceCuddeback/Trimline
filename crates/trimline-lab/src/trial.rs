@@ -6,13 +6,14 @@ use trimline::{
     Rotation,
     imu::Imu,
     navigation::{
-        Air, Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator, Noise,
-        SensorErrors, Uncertainty, Whereabouts,
+        Air, Aligner, BarometerErrors, Fix, Geodetic, LearningNavigator, NavigationState,
+        Navigator, Noise, SensorErrors, Uncertainty, Whereabouts,
     },
 };
 
 use crate::{
     Random,
+    barometer::Barometer,
     receiver::Receiver,
     recording::{Moment, Recording},
     score::Sample,
@@ -25,6 +26,11 @@ pub trait Estimator {
 
     /// A fix of the receiver that was true `age` seconds before the last reading.
     fn receive(&mut self, fix: &Fix<f32>, age: f32);
+
+    /// The pressure of the air in Pa, 50 times per second. Nothing happens if it has no use for that.
+    fn press(&mut self, pascals: f32) {
+        let _ = pascals;
+    }
 
     /// Where the drone is at the last reading. `None` as long as it does not know.
     fn now(&self) -> Option<Whereabouts<f32>>;
@@ -90,6 +96,10 @@ impl<E: Estimator> Estimator for Misled<E> {
         self.0.receive(&fix, age);
     }
 
+    fn press(&mut self, pascals: f32) {
+        self.0.press(pascals);
+    }
+
     fn now(&self) -> Option<Whereabouts<f32>> {
         self.0.now()
     }
@@ -146,12 +156,69 @@ impl<E: FeelsAir> Estimator for Airborne<E> {
         self.inner.receive(fix, age);
     }
 
+    fn press(&mut self, pascals: f32) {
+        self.inner.press(pascals);
+    }
+
     fn now(&self) -> Option<Whereabouts<f32>> {
         self.inner.now()
     }
 
     fn covariance(&self) -> Option<SMatrix<f64, 9, 9>> {
         self.inner.covariance()
+    }
+}
+
+/// An algorithm that can use a barometer.
+pub trait FeelsPressure: Estimator {
+    /// Uses a reading in Pa.
+    fn feel_pressure(&mut self, pascals: f32);
+}
+
+impl<const N: usize> FeelsPressure for Navigator<f32, N> {
+    fn feel_pressure(&mut self, pascals: f32) {
+        let _ = Self::feel_pressure(self, pascals);
+    }
+}
+
+impl<const N: usize, const S: usize> FeelsPressure for LearningNavigator<f32, N, S> {
+    fn feel_pressure(&mut self, pascals: f32) {
+        let _ = Self::feel_pressure(self, pascals);
+    }
+}
+
+/// Lets an algorithm use the barometer. The others do not get to see it.
+#[derive(Clone, Debug)]
+pub struct Barometric<E>(pub E);
+
+impl<E: FeelsPressure> Estimator for Barometric<E> {
+    fn step(&mut self, reading: &Imu<f32>, seconds: f32) {
+        self.0.step(reading, seconds);
+    }
+
+    fn receive(&mut self, fix: &Fix<f32>, age: f32) {
+        self.0.receive(fix, age);
+    }
+
+    fn press(&mut self, pascals: f32) {
+        self.0.feel_pressure(pascals);
+    }
+
+    fn now(&self) -> Option<Whereabouts<f32>> {
+        self.0.now()
+    }
+
+    fn covariance(&self) -> Option<SMatrix<f64, 9, 9>> {
+        self.0.covariance()
+    }
+}
+
+impl<E: FeelsAir> FeelsAir for Barometric<E>
+where
+    E: FeelsPressure,
+{
+    fn feel_air(&mut self) {
+        self.0.feel_air();
     }
 }
 
@@ -316,6 +383,7 @@ fn begin(truth: &Moment, random: &mut Random) -> Begin {
             orientation: Rotation::exp(&orientation.log().map(|x| x as f32)),
             sensor: SensorErrors::none(),
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         },
         uncertainty,
     }
@@ -382,6 +450,10 @@ pub fn fly(
     };
     let mut estimator = (candidate.start)(&begin(&truth, &mut random));
     let mut receiver = scenario.receiver.start(&mut random);
+    // Its own dice, so that the receiver errs in the same way with and without a barometer.
+    let mut other_random = Random::new(seed ^ 0xBA20);
+    let mut barometer = Barometer::USUAL.start(&mut other_random);
+    let mut next_pressure = first;
     let (mut last, mut next_fix, mut next_look) = (first, first, first);
     let (from, to) = recording.flying;
     let from = from.max(first);
@@ -423,6 +495,13 @@ pub fn fly(
                     }
                     None => outcome.lost += usize::from(outcome.ready.is_some()),
                 }
+            }
+        }
+        if now >= next_pressure {
+            next_pressure += 1.0 / Barometer::USUAL.rate;
+            if let Some(truth) = recording.truth(now) {
+                let height = Geodetic::from_ecef(&truth.position).height;
+                estimator.press(barometer.read(&truth, height, &mut other_random) as f32);
             }
         }
         if now >= next_fix + scenario.receiver.late {
@@ -481,6 +560,10 @@ impl<E: Estimator> Estimator for Unfiltered<E> {
 
     fn receive(&mut self, fix: &Fix<f32>, age: f32) {
         self.inner.receive(fix, age);
+    }
+
+    fn press(&mut self, pascals: f32) {
+        self.inner.press(pascals);
     }
 
     fn now(&self) -> Option<Whereabouts<f32>> {

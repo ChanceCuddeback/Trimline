@@ -32,9 +32,9 @@ to 22 000. That is 0.3 to 0.7 ms, so do not call it from something that has to b
 
 | Errors | A reading | A large step | A fix that is 0.1 s late | Bytes kept |
 |---|---|---|---|---|
-| 15 | 1 300 | 73 000 | 215 000 | 3 312 |
-| 21 | 1 300 | 170 000 | 340 000 | 5 040 |
-| 27 | 1 300 | 340 000 | 551 000 | 7 344 |
+| 15 | 1 300 | 73 000 | 215 000 | 3 344 |
+| 21 | 1 300 | 170 000 | 340 000 | 5 072 |
+| 27 | 1 300 | 340 000 | 551 000 | 7 376 |
 
 With 27 errors, 50 large steps and 5 fixes per second, that is 21 million instructions per second: 13 to 25 % of a chip with 168 MHz. A large step takes 2 to 4 ms there, so **it must not run in the loop that keeps the drone
 level.** Run it next to that, with a lower priority. Its matrices need stack
@@ -44,13 +44,16 @@ on top of the bytes that it keeps. Nobody has measured how much, but it runs in 
 
 | Errors | A reading | A large step | A fix that is 0.1 s late | Bytes kept |
 |---|---|---|---|---|
-| 15 | 1 300 | 92 000 | 772 000, at most 877 000 | 12 576 |
-| 18, with the air | 1 300 | 140 000 | 1 030 000, at most 1 190 000 | 16 736 |
-| 27 | 1 300 | 371 000 | 2 340 000, at most 2 850 000 | 33 552 |
+| 15 | 1 300 | 92 000 | 772 000, at most 877 000 | 12 624 |
+| 18, with the air | 1 300 | 140 000 | 1 030 000, at most 1 190 000 | 16 776 |
+| 19, with the air and a barometer | 1 300 | 159 000 | 1 310 000, at most 1 540 000 | 21 552 |
+| 27 | 1 300 | 371 000 | 2 340 000, at most 2 860 000 | 33 600 |
 
 With 15 errors, that is 9 million instructions per second in total: 6 to 11 % of a chip with 168 MHz. With 27, it is 30 million, 18 to 36 %. Then a fix takes 14 to 34 ms, so readings that arrive meanwhile have to wait in a queue.
 
-With 18 errors, `feel_air` takes 784 000 on top, five times per second. Altogether, that is 17 million instructions per second, 10 to 20 % of the same chip, and it fits into 128 KB.
+With 18 errors, `feel_air` takes 784 000 on top, five times per second. Altogether, that is 17 million instructions per second, 10 to 20 % of the same chip.
+
+With 19 errors, `feel_pressure` takes 100 instructions for each reading of the barometer, and 1 030 000 five times per second, when it corrects itself. With all of it, that is 24 million instructions per second, 15 to 29 % of the chip. Both fit into 128 KB.
 
 **With 27 errors, it does not fit into 128 KB,** because of its
 stack. It is measured with 256 KB: `cargo run --release --target thumbv7em-none-eabihf --features large`.

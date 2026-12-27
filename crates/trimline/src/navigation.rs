@@ -6,7 +6,7 @@
 //! ```
 //! use trimline::imu::{GRAVITY, Imu};
 //! use trimline::nalgebra::Vector3;
-//! use trimline::navigation::{Air, Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors, Uncertainty};
+//! use trimline::navigation::{Air, BarometerErrors, Fix, Geodetic, NavigationState, Navigator, Noise, SensorErrors, Uncertainty};
 //! use trimline::skeg::{Controller, Elapsed};
 //!
 //! let place = Geodetic { latitude: 0.58, longitude: -1.95, height: 340.0 };
@@ -17,6 +17,7 @@
 //!     orientation: place.level(),
 //!     sensor: SensorErrors::none(),
 //!     air: Air::still(),
+//!     barometer: BarometerErrors::none(),
 //! };
 //! let mut navigator = Navigator::<f32, 27>::new(Noise::default(), start, &Uncertainty::default());
 //!
@@ -95,8 +96,10 @@
 //! | 5 s without satellites | 1.02 m instead of 1.05 m | 5.91 m instead of 7.46 m | 1.16 m/s instead of 1.40 m/s |
 //! | 15 s | 5.41 m instead of 7.81 m | 20.61 m instead of 86.28 m | 2.39 m/s instead of 5.82 m/s |
 //!
+//! The height is not in there, because the air does not help with that. A cheap barometer does, with one more error for its offset: 16, 22 or 28, or 19, 25 or 31 together with the air. With [`feel_pressure`](LearningNavigator::feel_pressure),
+//! the height after 15 s was off by 0.6 m instead of 10 m (RMS). The barometer in this trial was made up, after real ones.
+//!
 //! There is no wind in a hall. With wind, it is only tested in simulations: it finds out about the wind while satellites are there. Later on, it cannot tell a change of the wind from one of its own velocity.
-//! It does not help with the height.
 //!
 //! # What it costs
 //!
@@ -108,7 +111,7 @@
 //! - It takes positions and velocities from a receiver, and not the distances to each satellite. So it needs at least four of them for any help.
 //! - The errors of a receiver last for minutes, but the filter believes that each fix has a new one. After standing still for a while, it claims to know the position
 //!   better than it does. Give it a larger `sigma` than the receiver claims, or fewer fixes.
-//! - Compass, barometer and camera: [`Navigator::see`] takes a known direction, and [`Navigator::correct`] anything else, if you work out how it depends on the state.
+//! - Compass and camera: [`Navigator::see`] takes a known direction, and [`Navigator::correct`] anything else, if you work out how it depends on the state.
 //!
 //! # Where it comes from
 //!
@@ -135,9 +138,9 @@ use skeg::{
 };
 use state::{
     ACCEL_OFFSET, ACCEL_SCALE, ACCEL_SKEW, GYRO_OFFSET, POSITION, TURN, VELOCITY, has_air,
-    sensitivity, wide, without_air,
+    has_barometer, of_motion, sensitivity, wide,
 };
-pub use state::{Air, NavigationState, SensorErrors};
+pub use state::{Air, BarometerErrors, NavigationState, SensorErrors};
 
 use crate::{Rotation, imu::Imu, series::cross_matrix, time::micros};
 
@@ -157,10 +160,14 @@ pub struct Noise<T> {
     pub accel_drift: T,
     /// How fast the wind changes, in m/s²/√Hz. After a second, it is different by about this many m/s. Only for [navigators that feel the air](Navigator::feel_air).
     pub wind: T,
+    /// How far off a barometer is, in m, if its readings of 0.2 s are averaged. Only for [navigators that use one](Navigator::feel_pressure), and so is the next one.
+    pub pressure: T,
+    /// How fast the offset of a barometer wanders, in m/√s. After a second, it is off by about this many meters more. The weather changes slowly, but doors, gusts, and the warmth of the chip do not.
+    pub pressure_drift: T,
 }
 
 impl<T: Real> Default for Noise<T> {
-    /// 0.005 rad/s/√Hz, 0.3 m/s²/√Hz, 0.000 02 rad/s²/√Hz, 0.001 m/s³/√Hz and 0.3 m/s²/√Hz.
+    /// 0.005 rad/s/√Hz, 0.3 m/s²/√Hz, 0.000 02 rad/s²/√Hz, 0.001 m/s³/√Hz, 0.3 m/s²/√Hz, 0.3 m and 0.1 m/√s.
     fn default() -> Self {
         Self {
             gyro: real(0.005),
@@ -168,12 +175,14 @@ impl<T: Real> Default for Noise<T> {
             gyro_drift: real(0.000_02),
             accel_drift: real(0.001),
             wind: real(0.3),
+            pressure: real(0.3),
+            pressure_drift: real(0.1),
         }
     }
 }
 
 impl<T: Real> Noise<T> {
-    /// Ten times the [default](Self::default) for both sensors: 0.05 rad/s/√Hz and 3 m/s²/√Hz. The drifts are the same.
+    /// Ten times the [default](Self::default) for the motion sensor: 0.05 rad/s/√Hz and 3 m/s²/√Hz. Three times for a barometer. The drifts are the same.
     ///
     /// A first guess for a [`LearningNavigator`], which finds the right one. It is better to begin with too much.
     #[must_use]
@@ -182,6 +191,7 @@ impl<T: Real> Noise<T> {
         Self {
             gyro: usual.gyro * real(10.0),
             accel: usual.accel * real(10.0),
+            pressure: usual.pressure * real(3.0),
             ..usual
         }
     }
@@ -210,10 +220,12 @@ pub struct Uncertainty<T> {
     pub wind: T,
     /// The resistance of the air, in 1/s. See [`Air::drag`].
     pub drag: T,
+    /// The offset of the barometer, in m.
+    pub pressure_offset: T,
 }
 
 impl<T: Real> Default for Uncertainty<T> {
-    /// 5 m, 0.5 m/s, 2°, 10°, 0.2 m/s², 0.01 rad/s, 1 %, 0.01 rad, 4 m/s and 0.1 per second.
+    /// 5 m, 0.5 m/s, 2°, 10°, 0.2 m/s², 0.01 rad/s, 1 %, 0.01 rad, 4 m/s, 0.1 per second and 300 m.
     fn default() -> Self {
         Self {
             position: real(5.0),
@@ -226,6 +238,7 @@ impl<T: Real> Default for Uncertainty<T> {
             skew: real(0.01),
             wind: real(4.0),
             drag: real(0.1),
+            pressure_offset: real(300.0),
         }
     }
 }
@@ -344,6 +357,8 @@ pub struct NavigatorState<T, const N: usize, const K: usize> {
     past: heapless::Vec<Past<T>, K>,
     /// What was felt of the air since that was last used.
     breeze: Breeze<T>,
+    /// What the barometer said since that was last used.
+    pressed: Pressed<T>,
 }
 
 /// What the accelerometer felt sideways, compared to what the air should do.
@@ -374,9 +389,47 @@ impl<T: Real> Breeze<T> {
     }
 }
 
+/// What a barometer said since that was last used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+struct Pressed<T> {
+    /// The sum of the heights that it told, each less the climb until then, in m. So they are all from the same moment, and a better estimate of the present height changes nothing about them.
+    told: T,
+    /// How many of them, as a number to calculate with.
+    count: T,
+    /// How much higher the body is at the end of the last large step than when they were last used, in m.
+    climb: T,
+    /// How fast it rises, in m/s.
+    rising: T,
+    /// When they were last used, in µs since the start.
+    used: u64,
+}
+
+impl<T: Real> Pressed<T> {
+    fn nothing() -> Self {
+        Self {
+            told: T::zero(),
+            count: T::zero(),
+            climb: T::zero(),
+            rising: T::zero(),
+            used: 0,
+        }
+    }
+}
+
+/// How high something is where the air has this pressure in Pa, in m above the sea on a day with standard weather.
+///
+/// This is the formula that all altimeters use (the lowest layer of the ISA). It needs no temperature, so on a hot or cold day, 100 m are up to about 10 m more or less in truth.
+#[must_use]
+pub fn pressure_height<T: Real>(pascals: T) -> T {
+    let part = (pascals / real(101_325.0)).ln() * real(0.190_263);
+    // exp(x) - 1 keeps all digits of small heights.
+    part.exp_m1() * real(-44_330.8)
+}
+
 /// An error-state Kalman filter for a motion sensor and a satellite receiver. See the [module docs](self).
 ///
-/// `N` is how many errors it estimates: 15, 21 or 27, or 18, 24 or 30 if it should [feel the air](Self::feel_air). `K` is how many large steps it remembers for fixes that come late. With 50 of them per second, 16 are enough for
+/// `N` is how many errors it estimates: 15, 21 or 27. Add 3 if it should [feel the air](Self::feel_air), and 1 for [a barometer](Self::feel_pressure). `K` is how many large steps it remembers for fixes that come late. With 50 of them per second, 16 are enough for
 /// 0.3 s, which is more than usual receivers need.
 #[derive(Clone, Debug)]
 #[doc(alias = "INS")]
@@ -398,8 +451,8 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
     pub fn new(noise: Noise<T>, start: NavigationState<T>, uncertainty: &Uncertainty<T>) -> Self {
         const {
             assert!(
-                without_air(N) == 15 || without_air(N) == 21 || without_air(N) == 27,
-                "a navigator has 15, 21 or 27 errors, or three more for the air"
+                of_motion(N) == 15 || of_motion(N) == 21 || of_motion(N) == 27,
+                "a navigator has 15, 21 or 27 errors, and 3 more for the air, and 1 more for a barometer"
             );
             assert!(K >= 2, "it has to remember at least two steps");
         }
@@ -426,14 +479,18 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             uncertainty.skew,
             uncertainty.skew,
         ];
-        for i in VELOCITY..without_air(N) {
+        for i in VELOCITY..of_motion(N) {
             covariance[(i, i)] = square(others[i / 3 - 1]);
         }
         if has_air(N) {
             let of_air = [uncertainty.wind, uncertainty.wind, uncertainty.drag];
             for (i, sigma) in of_air.into_iter().enumerate() {
-                covariance[(N - 3 + i, N - 3 + i)] = square(sigma);
+                let i = of_motion(N) + i;
+                covariance[(i, i)] = square(sigma);
             }
+        }
+        if has_barometer(N) {
+            covariance[(N - 1, N - 1)] = square(uncertainty.pressure_offset);
         }
         Self {
             noise,
@@ -451,6 +508,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
                 rate: Vector3::zeros(),
                 past: heapless::Vec::new(),
                 breeze: Breeze::nothing(),
+                pressed: Pressed::nothing(),
             },
         }
     }
@@ -552,6 +610,12 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             state.breeze.raw += raw.accel;
             state.breeze.seconds += increment.seconds;
         }
+        if has_barometer(N) {
+            let up = step.state.position.normalize().map(real::<T>);
+            let moved = (step.state.position - known.position).map(real::<T>);
+            state.pressed.climb += up.dot(&moved);
+            state.pressed.rising = up.dot(&step.state.velocity);
+        }
         state.known = state.known.moved(&step);
         state.micros += micros(increment.seconds);
         if state.past.is_full() {
@@ -640,7 +704,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
 
         let mut seen = SMatrix::<T, 9, N>::zeros();
         let mut put = |row: usize, column: usize, block: Matrix3<T>| {
-            if column + 3 <= without_air(N) {
+            if column + 3 <= of_motion(N) {
                 seen.fixed_view_mut::<3, 3>(row, column).copy_from(&block);
             }
         };
@@ -725,7 +789,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
     /// 20 m/s. These errors last as long as a curve does, so it counts them as 0.3 m/s² and a tenth of the speed per second.
     /// It knows nothing about air that moves up or down. So for a body that leans, it ignores what such a draught could explain.
     ///
-    /// This needs a navigator with 18, 24 or 30 errors. For others, it does not compile.
+    /// This needs a navigator with 18, 24 or 30 errors, or with 19, 25 or 31. For others, it does not compile.
     pub fn feel_air(&mut self) -> Option<Verdict<T>> {
         let Felt {
             residual,
@@ -737,7 +801,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
 
     /// The average difference between what was felt of the air and what was expected. Starts over.
     fn breeze(&mut self) -> Option<Felt<T, N>> {
-        const { assert!(has_air(N), "only 18, 24 or 30 errors include the air") }
+        const { assert!(has_air(N), "this number of errors does not include the air") }
         let Breeze {
             difference,
             raw,
@@ -757,6 +821,68 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             slope: known.air_slope::<N>(&(raw / seconds)),
             noise: Matrix2::identity() * (sigma * sigma) + draught * draught.transpose(),
         })
+    }
+
+    /// Uses the pressure of the air in Pa, from a barometer. Call this with every reading, up to about 100 times per second.
+    ///
+    /// It adds up what it gets, and corrects itself five times per second, with the average. Then it gives a verdict, and `None` otherwise. It also gives `None` for a pressure that makes no sense.
+    ///
+    /// A barometer is good to some decimeters for a while, but nobody knows its offset. While satellites are there, it finds that out, and without them, its height drifts no further than the offset
+    /// does. So a new barometer in a new place needs no setup.
+    ///
+    /// # How far it can be trusted
+    ///
+    /// - **Air that rushes past** changes the pressure in the case, with the square of the speed. That can be 0.5 m at 10 m/s and 2 m at 20 m/s, or a lot more if the case has a hole at the wrong place.
+    /// - **Close to the ground,** the propellers push air under the drone. Then it seems to be lower than it is, by up to about a meter.
+    /// - **On a hot or cold day,** see [`pressure_height`].
+    /// - **Sunlight and wind** on the chip itself make jumps of meters. Put a piece of open foam on it.
+    ///
+    /// This needs a navigator with 16, 22 or 28 errors, or with 19, 25 or 31. For others, it does not compile.
+    pub fn feel_pressure(&mut self, pascals: T) -> Option<Verdict<T>> {
+        let (higher, slope) = self.press(pascals)?;
+        let sigma = self.noise.pressure;
+        Some(self.correct(
+            SVector::from([higher]),
+            slope,
+            SMatrix::from([[sigma * sigma]]),
+        ))
+    }
+
+    /// Adds a reading of a barometer. If it is time to use them, how much higher they were on average than expected, and how that changes with the state.
+    fn press(&mut self, pascals: T) -> Option<(T, SMatrix<T, 1, N>)> {
+        const {
+            assert!(
+                has_barometer(N),
+                "this number of errors does not include a barometer"
+            );
+        }
+        // From below the Dead Sea to where no propeller works.
+        if !(pascals > real(10_000.0) && pascals < real(120_000.0)) {
+            return None;
+        }
+        let known = &self.state.known.estimate().mean;
+        let pressed = &mut self.state.pressed;
+        let recent = self.state.recent.sum().seconds;
+        let now = self.state.micros + micros(recent);
+        let since = now.saturating_sub(pressed.used);
+        if since > STALE {
+            // The climb since the older ones is not certain any more.
+            pressed.told = T::zero();
+            pressed.count = T::zero();
+        }
+        pressed.told += pressure_height(pascals) - pressed.climb - pressed.rising * recent;
+        pressed.count += T::one();
+        if since < PRESSED {
+            return None;
+        }
+        let height = real::<T>(Geodetic::from_ecef(&known.position).height);
+        let higher = pressed.told / pressed.count + pressed.climb - height - known.barometer.offset;
+        *pressed = Pressed {
+            rising: pressed.rising,
+            used: now,
+            ..Pressed::nothing()
+        };
+        Some((higher, known.pressure_slope()))
     }
 
     /// Uses a direction that is known, such as that of the Earth's magnetic field from a compass. `seen` is along the axes of the body and `known` along those of the Earth. Both have the length
@@ -829,6 +955,12 @@ const ROUGHER: f64 = 0.1;
 /// How fast air may move up or down, in m/s. Much more than it does, so that whatever could come from that does not count.
 const DRAUGHT: f64 = 20.0;
 
+/// How many µs of readings of a barometer it uses at once. Each correction takes time, and they do not get better any faster.
+const PRESSED: u64 = 199_000;
+
+/// After how many µs it forgets readings that it has not used yet.
+const STALE: u64 = 1_000_000;
+
 /// What the accelerometer felt of the air.
 struct Felt<T, const N: usize> {
     /// Along x and y of the body, in m/s², compared to what the filter predicts.
@@ -898,6 +1030,7 @@ mod tests {
             orientation: Rotation::exp(&Vector3::new(0.3, -0.2, 2.0)),
             sensor: SensorErrors::none(),
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         };
         let fly = |from: NavigationState<f64>| {
             let mut all =

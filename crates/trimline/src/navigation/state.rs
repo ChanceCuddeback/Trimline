@@ -23,14 +23,26 @@ pub(super) const GYRO_SCALE: usize = 18;
 pub(super) const ACCEL_SKEW: usize = 21;
 pub(super) const GYRO_SKEW: usize = 24;
 
-/// How many of `n` errors belong to the body and its motion sensor. The other three, if there are any, belong to the air: they are always the last ones.
-pub(super) const fn without_air(n: usize) -> usize {
-    if has_air(n) { n - 3 } else { n }
+/// How many of `n` errors belong to the body and its motion sensor. After them come three for the air and one for the barometer, if there are any.
+pub(super) const fn of_motion(n: usize) -> usize {
+    let mut rest = n;
+    if has_air(n) {
+        rest -= 3;
+    }
+    if has_barometer(n) {
+        rest -= 1;
+    }
+    rest
 }
 
-/// Whether there are errors for the air.
+/// Whether there are errors for the air. Those of the motion are 15, 21 or 27, so what is left after dividing by 6 tells the others.
 pub(super) const fn has_air(n: usize) -> bool {
-    n.is_multiple_of(6)
+    matches!(n % 6, 0 | 1)
+}
+
+/// Whether there is an error for a barometer: always the last one.
+pub(super) const fn has_barometer(n: usize) -> bool {
+    matches!(n % 6, 4 | 1)
 }
 
 /// Which row and column of a matrix the three skews are.
@@ -118,6 +130,29 @@ impl<T: Real> Air<T> {
     }
 }
 
+/// What is wrong with the height that a barometer tells, for a [`Navigator`](super::Navigator) that [uses one](super::Navigator::feel_pressure).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: nalgebra::Scalar + serde::Serialize",
+        deserialize = "T: nalgebra::Scalar + serde::Deserialize<'de>"
+    ))
+)]
+pub struct BarometerErrors<T> {
+    /// How much too high it is, in m. That is mostly the weather, which makes up to some hundred meters.
+    pub offset: T,
+}
+
+impl<T: Real> BarometerErrors<T> {
+    /// A perfect one, on a day with standard weather.
+    #[must_use]
+    pub fn none() -> Self {
+        Self { offset: T::zero() }
+    }
+}
+
 /// How a corrected value changes with the offset, the scales and the skews that correct it. `raw` is the reading without the offset.
 pub(super) fn sensitivity<T: Real>(matrix: &Matrix3<T>, raw: &Vector3<T>) -> [Matrix3<T>; 3] {
     let mut skews = Matrix3::zeros();
@@ -133,7 +168,7 @@ pub(super) fn sensitivity<T: Real>(matrix: &Matrix3<T>, raw: &Vector3<T>) -> [Ma
 ///
 /// # Steps
 ///
-/// A step has 15, 21 or 27 numbers, in this order, or three more for the air. The first five kinds are those of Groves:
+/// A step has 15, 21 or 27 numbers, in this order. After them come three for the air, one for a barometer, or both. The first five kinds are those of Groves:
 ///
 /// | Numbers | What | Unit |
 /// |---|---|---|
@@ -146,7 +181,8 @@ pub(super) fn sensitivity<T: Real>(matrix: &Matrix3<T>, raw: &Vector3<T>) -> [Ma
 /// | 18 to 20 | scales of the gyroscope | 1 |
 /// | 21 to 23 | skews of the accelerometer: x with y, x with z, y with z | rad |
 /// | 24 to 26 | skews of the gyroscope | rad |
-/// | the last three of 18, 24 or 30 | wind to the east and to the north, and the resistance of the air | m/s and 1/s |
+/// | then 3 for 18, 24, 30, and for 19, 25, 31 | wind to the east and to the north, and the resistance of the air | m/s and 1/s |
+/// | the last one of 16, 22, 28, and of 19, 25, 31 | offset of the barometer | m |
 ///
 /// Position and velocity move on their own, and not along the arc of a [`Pose`](crate::Pose), so that a satellite receiver does not teach a wrong heading.
 /// [`Pose`](crate::Pose#in-a-filter) tells more.
@@ -168,19 +204,25 @@ pub struct NavigationState<T> {
     pub orientation: Rotation<T>,
     /// What corrects the motion sensor.
     pub sensor: SensorErrors<T>,
-    /// What the air does. It only matters to a [`Navigator`](super::Navigator) with 18, 24 or 30 errors.
+    /// What the air does. It only matters to a [`Navigator`](super::Navigator) that has errors for it.
     pub air: Air<T>,
+    /// What corrects the barometer. The same holds for that.
+    pub barometer: BarometerErrors<T>,
 }
 
 impl<T: Real, const N: usize> Manifold<T, N> for NavigationState<T> {
     fn plus(&self, step: &SVector<T, N>) -> Self {
         let part = |i: usize| step.fixed_rows::<3>(i).into_owned();
-        let many = without_air(N);
+        let many = of_motion(N);
         let mut air = self.air;
         if has_air(N) {
             let change = part(many);
             air.wind += change.xy();
             air.drag += change.z;
+        }
+        let mut barometer = self.barometer;
+        if has_barometer(N) {
+            barometer.offset += step[N - 1];
         }
         let mut sensor = self.sensor;
         sensor.accel_offset += part(ACCEL_OFFSET);
@@ -204,16 +246,20 @@ impl<T: Real, const N: usize> Manifold<T, N> for NavigationState<T> {
             orientation: self.orientation * Rotation::exp(&part(TURN)),
             sensor,
             air,
+            barometer,
         }
     }
 
     fn minus(&self, from: &Self) -> SVector<T, N> {
         let mut step = SVector::<T, N>::zeros();
-        let many = without_air(N);
+        let many = of_motion(N);
         if has_air(N) {
             let wind = self.air.wind - from.air.wind;
             step.fixed_rows_mut::<2>(many).copy_from(&wind);
             step[many + 2] = self.air.drag - from.air.drag;
+        }
+        if has_barometer(N) {
+            step[N - 1] = self.barometer.offset - from.barometer.offset;
         }
         let mut put = |i: usize, value: Vector3<T>| {
             if i + 3 <= many {
@@ -253,6 +299,7 @@ impl<T: Real> NavigationState<T> {
             orientation,
             sensor,
             air,
+            barometer,
         } = self;
         let (w, v) = orientation.quaternion();
         all_finite(position)
@@ -265,6 +312,7 @@ impl<T: Real> NavigationState<T> {
             && all_finite(&sensor.gyro_matrix)
             && all_finite(&air.wind)
             && FloatCore::is_finite(air.drag)
+            && FloatCore::is_finite(barometer.offset)
     }
 
     /// Where it is after a short time in which a perfect sensor felt this.
@@ -291,6 +339,7 @@ impl<T: Real> NavigationState<T> {
             orientation: Rotation::exp(&earth) * self.orientation * *turned,
             sensor: self.sensor,
             air: self.air,
+            barometer: self.barometer,
         }
     }
 
@@ -318,7 +367,7 @@ impl<T: Real> NavigationState<T> {
 
         let mut transition = SMatrix::<T, N, N>::identity();
         let mut put = |row: usize, column: usize, block: Matrix3<T>| {
-            if column + 3 <= without_air(N) {
+            if column + 3 <= of_motion(N) {
                 transition
                     .fixed_view_mut::<3, 3>(row, column)
                     .copy_from(&block);
@@ -379,9 +428,12 @@ impl<T: Real> NavigationState<T> {
         }
         if has_air(N) {
             for i in 0..2 {
-                let wind = without_air(N) + i;
+                let wind = of_motion(N) + i;
                 spread[(wind, wind)] = square(noise.wind) * dt;
             }
+        }
+        if has_barometer(N) {
+            spread[(N - 1, N - 1)] = square(noise.pressure_drift) * dt;
         }
         Step {
             state: self.moved(increment),
@@ -410,11 +462,24 @@ impl<T: Real> NavigationState<T> {
         self.orientation.inverse().act(&(self.velocity - wind))
     }
 
+    /// How the height that a barometer tells changes with the errors of the state.
+    pub(super) fn pressure_slope<const N: usize>(&self) -> SMatrix<T, 1, N> {
+        let mut slope = SMatrix::<T, 1, N>::zeros();
+        let up = self.position.normalize().map(real::<T>);
+        slope
+            .fixed_view_mut::<1, 3>(0, POSITION)
+            .copy_from(&up.transpose());
+        if has_barometer(N) {
+            slope[(0, N - 1)] = T::one();
+        }
+        slope
+    }
+
     /// How what the accelerometer feels along x and y differs from what the resistance of the air should be, if errors of the state change: predicted minus corrected. `raw` is an average reading.
     pub(super) fn air_slope<const N: usize>(&self, raw: &Vector3<T>) -> SMatrix<T, 2, N> {
         let mut slope = SMatrix::<T, 2, N>::zeros();
         let mut put = |column: usize, block: &Matrix3<T>| {
-            if column + 3 <= without_air(N) {
+            if column + 3 <= of_motion(N) {
                 slope
                     .fixed_view_mut::<2, 3>(0, column)
                     .copy_from(&block.fixed_view::<2, 3>(0, 0));
@@ -431,7 +496,7 @@ impl<T: Real> NavigationState<T> {
         }
         if has_air(N) {
             let [east, north] = map(&self.position);
-            let last = without_air(N);
+            let last = of_motion(N);
             for (i, direction) in [east, north].iter().enumerate() {
                 let blown = back * direction * drag;
                 slope.set_column(last + i, &blown.xy());
@@ -455,7 +520,7 @@ mod tests {
 
     use super::{
         super::{Geodetic, Integrator},
-        Air, Imu, NavigationState, Noise, POSITION, SensorErrors, TURN, VELOCITY,
+        Air, BarometerErrors, Imu, NavigationState, Noise, POSITION, SensorErrors, TURN, VELOCITY,
     };
     use crate::Rotation;
 
@@ -479,6 +544,7 @@ mod tests {
             orientation: place.level(),
             sensor: SensorErrors::none(),
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         }
         .plus(&step)
     }
@@ -567,6 +633,37 @@ mod tests {
         let level = Geodetic::from_ecef(&start.position).level::<f64>();
         start.orientation = level;
         assert!((start.through_air() + Vector3::x() * 3.0).norm() < 0.02);
+    }
+
+    #[test]
+    fn the_barometer_is_always_the_last_one() {
+        fn check<const N: usize>() {
+            let x = start();
+            let mut change = SVector::<f64, N>::zeros();
+            change[N - 1] = 2.0;
+            assert!((x.plus(&change).barometer.offset - x.barometer.offset - 2.0).abs() < 1e-12);
+            assert_eq!(x.plus(&change).air, x.air);
+            let all = SVector::<f64, N>::from_fn(|i, _| 1e-3 * (i as f64 + 1.0));
+            assert!((SVector::<f64, N>::from(x.plus(&all).minus(&x)) - all).amax() < 1e-8);
+            // One meter higher, or an offset of one more meter, looks the same.
+            let slope = x.pressure_slope::<N>();
+            let height = |x: &NavigationState<f64>| {
+                Geodetic::from_ecef(&x.position).height + x.barometer.offset
+            };
+            for column in 0..N {
+                let mut change = SVector::<f64, N>::zeros();
+                change[column] = 0.1;
+                let seen = (height(&x.plus(&change)) - height(&x.plus(&-change))) / 0.2;
+                // Up is taken from a ball, and not from the ellipsoid.
+                assert!((seen - slope[column]).abs() < 4e-3, "{N} {column}");
+            }
+        }
+        check::<16>();
+        check::<22>();
+        check::<28>();
+        check::<19>();
+        check::<25>();
+        check::<31>();
     }
 
     #[test]

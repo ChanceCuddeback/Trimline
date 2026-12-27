@@ -15,9 +15,9 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, SMatrix, SVector, UnitQuaternion, Vector3},
     navigation::{
-        Air, Aligned, Aligner, Compass, EARTH_RATE, Fix, Geodetic, Integrator, LearningNavigator,
-        NavigationState, Navigator, Noise, SensorErrors, Site, Uncertainty, Whereabouts, gravity,
-        source,
+        Air, Aligned, Aligner, BarometerErrors, Compass, EARTH_RATE, Fix, Geodetic, Integrator,
+        LearningNavigator, NavigationState, Navigator, Noise, SensorErrors, Site, Uncertainty,
+        Whereabouts, gravity, pressure_height, source,
     },
 };
 
@@ -225,6 +225,7 @@ fn what_stands_still_stays_there_and_what_moves_goes_around() {
         orientation: level,
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
     let mut now = start;
     for _ in 0..50 * 600 {
@@ -401,6 +402,8 @@ const USUAL: Flight = Flight {
         gyro_drift: 0.000_02,
         accel_drift: 0.001,
         wind: 0.3,
+        pressure: 0.3,
+        pressure_drift: 0.1,
     },
     uncertainty: Uncertainty {
         position: 5.0,
@@ -413,6 +416,7 @@ const USUAL: Flight = Flight {
         skew: 0.01,
         wind: 4.0,
         drag: 0.1,
+        pressure_offset: 300.0,
     },
     antenna: Vector3::new(0.05, -0.1, 0.12),
     late: (0.0, 0.0),
@@ -431,6 +435,8 @@ fn quiet<T: Real>() -> Noise<T> {
         gyro_drift: number(noise.gyro_drift),
         accel_drift: number(noise.accel_drift),
         wind: number(noise.wind),
+        pressure: number(noise.pressure),
+        pressure_drift: number(noise.pressure_drift),
     }
 }
 
@@ -473,6 +479,7 @@ fn fly<T: Real, const N: usize>(
         orientation: start.orientation,
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
     let guess: NavigationState<f64> = truth.plus(&-wrong);
     truth.sensor = SensorErrors::none();
@@ -488,6 +495,8 @@ fn fly<T: Real, const N: usize>(
             gyro_drift: number(noise.gyro_drift),
             accel_drift: number(noise.accel_drift),
             wind: number(noise.wind),
+            pressure: number(noise.pressure),
+            pressure_drift: number(noise.pressure_drift),
         },
         NavigationState {
             position: guess.position,
@@ -495,6 +504,7 @@ fn fly<T: Real, const N: usize>(
             orientation: Rotation::exp(&vector(guess.orientation.log())),
             sensor: SensorErrors::none(),
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         },
         &Uncertainty {
             position: number(uncertainty.position),
@@ -507,6 +517,7 @@ fn fly<T: Real, const N: usize>(
             skew: number(uncertainty.skew),
             wind: number(4.0),
             drag: number(0.1),
+            pressure_offset: number(300.0),
         },
     )
     .with_antenna(vector(flight.antenna));
@@ -579,6 +590,7 @@ fn fly<T: Real, const N: usize>(
                 gyro_matrix: matrix(&sensor.gyro_matrix),
             },
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         };
         tell(now, &filter, &truth.minus(&known));
     }
@@ -792,6 +804,7 @@ fn standing<const N: usize>(heading: f64) -> (Navigator<f64, N>, Imu<f64>) {
         orientation: level * Rotation::exp(&(Vector3::z() * heading)),
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
     let reading = Imu {
         gyro: level.inverse().act(&(Vector3::z() * EARTH_RATE)),
@@ -935,6 +948,7 @@ fn it_does_not_matter_how_the_readings_are_split() {
             orientation: start.orientation,
             sensor: SensorErrors::none(),
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         };
         let mut filter = Navigator::<f64, 15>::new(quiet(), start, &Uncertainty::default())
             .with_interval(interval);
@@ -1102,6 +1116,7 @@ impl Chip {
             orientation: Rotation::identity(),
             sensor: SensorErrors::none(),
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         };
         Self {
             errors: perfect.plus(&wrong).sensor,
@@ -1581,6 +1596,7 @@ fn learn<const N: usize>(
         orientation: Rotation::exp(&(truth.orientation * turn).log().map(|x| x as f32)),
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
     let mut navigator = start(LearningNavigator::new(begin, &chip.known));
     for i in 1..=seconds * 200 {
@@ -1714,6 +1730,7 @@ fn it_learns_about_a_sensor_of_your_own() {
         orientation: PLACE.level(),
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
     let mut navigator =
         LearningNavigator::<f32, 15, 9>::new(start, &Uncertainty::default()).with_noise(quiet());
@@ -1785,12 +1802,12 @@ fn a_site_is_a_flat_piece_of_the_earth() {
 }
 
 /// A drone that is held back by the air and leans as it has to for that, in a wind that never changes. For 60 s with satellites, and 30 s without. It believes that there is no wind, and that its
-/// resistance is 0.35 per second. How far off it is in the end, and what it thinks about the air.
-fn blown<const N: usize>(
+/// resistance is 0.35 per second. How far off it is in the end, and what it thinks about the air. `feel` also gets how high it really is.
+fn blown<const N: usize, const S: usize>(
     seed: u64,
     drag: f64,
     wind: [f64; 3],
-    mut feel: impl FnMut(&mut LearningNavigator<f32, N>),
+    mut feel: impl FnMut(&mut LearningNavigator<f32, N, S>, f64),
 ) -> (Vector3<f64>, Air<f32>, f32) {
     let mut rng = Rng(seed * 15_485_863);
     let chip = Chip::new(&mut rng, 0.01);
@@ -1837,8 +1854,9 @@ fn blown<const N: usize>(
         orientation: Rotation::exp(&(level * turned).log().map(|x| x as f32)),
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
-    let mut navigator = LearningNavigator::<f32, N>::new(start, &chip.known);
+    let mut navigator = LearningNavigator::<f32, N, S>::new(start, &chip.known);
     let dt = 0.005;
     for i in 1..=18_000 {
         let t = f64::from(i) * dt;
@@ -1862,7 +1880,8 @@ fn blown<const N: usize>(
                 let velocity = level.act(&(velocity + off(0.05))).map(|x| x as f32);
                 navigator.receive(&Fix::new(position, velocity, 0.02, 0.02, 0.05), 0.0);
             }
-            feel(&mut navigator);
+            let height = Geodetic::from_ecef(&(origin + level.act(&position))).height;
+            feel(&mut navigator, height);
         }
     }
     let known = navigator.estimate();
@@ -1878,7 +1897,7 @@ fn it_learns_the_wind_and_its_resistance_from_flying() {
         (2, 0.25, [-6.0, 1.0, 0.0]),
         (3, 0.4, [0.0; 3]),
     ] {
-        let (_, air, _) = blown::<18>(seed, drag, wind, |navigator| {
+        let (_, air, _) = blown::<18, 8>(seed, drag, wind, |navigator, _| {
             assert!(navigator.feel_air().is_some_and(|verdict| verdict.accepted));
         });
         let off = [air.wind.x - wind[0] as f32, air.wind.y - wind[1] as f32];
@@ -1895,10 +1914,10 @@ fn the_air_holds_the_drift_without_satellites() {
     let mut squares = [0.0; 2];
     for seed in 1..=8 {
         let wind = [5.0, -3.0, 0.0];
-        let (with, _, _) = blown::<18>(seed, 0.4, wind, |navigator| {
+        let (with, _, _) = blown::<18, 8>(seed, 0.4, wind, |navigator, _| {
             navigator.feel_air();
         });
-        let (without, _, _) = blown::<18>(seed, 0.4, wind, |_| {});
+        let (without, _, _) = blown::<18, 8>(seed, 0.4, wind, |_, _| {});
         squares[0] += with.xy().norm_squared() / 8.0;
         squares[1] += without.xy().norm_squared() / 8.0;
     }
@@ -1910,7 +1929,7 @@ fn the_air_holds_the_drift_without_satellites() {
 #[test]
 fn air_that_was_not_felt_for_long_does_not_count() {
     let mut calls = 0;
-    blown::<18>(4, 0.4, [0.0; 3], |navigator| {
+    blown::<18, 8>(4, 0.4, [0.0; 3], |navigator, _| {
         calls += 1;
         // After 0.2 s, at once, and after more than a second.
         match calls {
@@ -1926,11 +1945,223 @@ fn air_that_was_not_felt_for_long_does_not_count() {
 fn air_that_rises_is_not_taken_for_wind() {
     // It leans while it flies curves, so rising air pushes it along its x and y axes as well.
     for seed in 5..=7 {
-        let (_, air, _) = blown::<18>(seed, 0.4, [2.0, 1.0, 5.0], |navigator| {
+        let (_, air, _) = blown::<18, 8>(seed, 0.4, [2.0, 1.0, 5.0], |navigator, _| {
             navigator.feel_air();
         });
         let off = (air.wind.x - 2.0).hypot(air.wind.y - 1.0);
         println!("rising {off} {}", air.drag);
         assert!(off < 1.0 && (air.drag - 0.4).abs() < 0.06, "{air:?}");
     }
+}
+
+/// The pressure at this height in m on a standard day, in Pa. From the definition of the standard atmosphere: 288.15 K and 101 325 Pa at the sea, and 6.5 K less for each km.
+fn standard_pressure(height: f64) -> f64 {
+    101_325.0 * (1.0 - 0.0065 * height / 288.15).powf(9.806_65 * 0.028_964_4 / (8.314_32 * 0.0065))
+}
+
+#[test]
+fn pressure_and_height_belong_together() {
+    // From the table of the standard atmosphere.
+    for (height, pascals) in [
+        (-200.0, 103_751.0),
+        (0.0, 101_325.0),
+        (1000.0, 89_874.6),
+        (4000.0, 61_640.2),
+    ] {
+        assert!(
+            (standard_pressure(height) - pascals).abs() < 5.0,
+            "{height}"
+        );
+        assert!((pressure_height(pascals) - height).abs() < 0.5, "{height}");
+        // An f32 is enough for centimeters.
+        let exact = pressure_height(standard_pressure(height));
+        assert!((exact - height).abs() < 0.05);
+        let short = pressure_height(standard_pressure(height) as f32);
+        assert!((f64::from(short) - exact).abs() < 0.02);
+    }
+}
+
+#[test]
+fn a_barometer_holds_the_height_without_satellites() {
+    let mut squares = [0.0; 2];
+    for seed in 1..=6 {
+        // The weather makes 120 m, and nobody knows that.
+        let mut rng = Rng(seed * 7919);
+        let (with, _, _) = blown::<19, 10>(seed, 0.4, [2.0, 0.0, 0.0], |navigator, height| {
+            let told = height + 120.0 + 0.3 * rng.normal();
+            let pascals = standard_pressure(told) as f32;
+            assert!(navigator.feel_pressure(pascals).is_some());
+            navigator.feel_air();
+        });
+        let (without, _, _) = blown::<18, 8>(seed, 0.4, [2.0, 0.0, 0.0], |navigator, _| {
+            navigator.feel_air();
+        });
+        squares[0] += with.z.powi(2) / 6.0;
+        squares[1] += without.z.powi(2) / 6.0;
+    }
+    let [with, without] = squares.map(f64::sqrt);
+    println!("height {with} {without}");
+    assert!(with < 0.6 && without > 5.0 * with, "{with} {without}");
+}
+
+/// Lies on a table, with an accelerometer that is off by 0.05 m/s² upwards. Its receiver works for 30 s, and then not for another 30 s. How far its height is off then, and what it believes about its barometer, which
+/// reads 50 times per second and is 35 m too high.
+fn on_a_table<const N: usize>(
+    mut feel: impl FnMut(&mut Navigator<f64, N>, f64) -> Option<skeg::kalman::Verdict<f64>>,
+) -> (f64, f64) {
+    let start = NavigationState {
+        position: PLACE.to_ecef(),
+        velocity: Vector3::zeros(),
+        orientation: PLACE.level(),
+        sensor: SensorErrors::none(),
+        air: Air::still(),
+        barometer: BarometerErrors::none(),
+    };
+    let mut navigator = Navigator::<f64, N>::new(Noise::default(), start, &Uncertainty::default());
+    let up = -gravity::<f64>(&start.position).norm();
+    let reading = Imu {
+        gyro: Vector3::zeros(),
+        accel: Vector3::new(0.0, 0.0, 0.05 - up),
+    };
+    let mut used = 0;
+    for i in 1..=12_000 {
+        navigator.step(&reading, Elapsed::seconds(0.005)).unwrap();
+        if i % 40 == 0 && i <= 6000 {
+            let fix = Fix::new(start.position, Vector3::zeros(), 0.5, 0.5, 0.1);
+            navigator.receive(&fix, 0.0).unwrap();
+        }
+        if i % 4 == 0 {
+            used +=
+                usize::from(feel(&mut navigator, standard_pressure(PLACE.height + 35.0)).is_some());
+        }
+    }
+    // Five times per second, no matter how fast it reads.
+    assert!(used == 0 || (299..=301).contains(&used), "{used}");
+    let height = Geodetic::from_ecef(&navigator.now().position).height;
+    (
+        height - PLACE.height,
+        navigator.estimate().mean.barometer.offset,
+    )
+}
+
+#[test]
+fn it_finds_the_offset_of_its_barometer() {
+    let (height, offset) = on_a_table::<16>(Navigator::feel_pressure);
+    assert!(
+        height.abs() < 0.3 && (offset - 35.0).abs() < 0.3,
+        "{height} {offset}"
+    );
+    let (alone, _) = on_a_table::<15>(|_, _| None);
+    assert!(alone.abs() > 3.0 * height.abs(), "{alone} {height}");
+}
+
+#[test]
+fn a_pressure_that_makes_no_sense_changes_nothing() {
+    on_a_table::<16>(|navigator, _| {
+        let before = navigator.state();
+        for pascals in [f64::NAN, f64::INFINITY, -1.0, 0.0, 1013.25, 200_000.0] {
+            assert!(navigator.feel_pressure(pascals).is_none());
+        }
+        assert_eq!(navigator.state(), before);
+        None
+    });
+}
+
+#[test]
+fn a_fix_between_readings_of_a_barometer_does_not_confuse_it() {
+    // It believes to be 20 m lower than it is, until a fix tells better. Half of the readings came before that.
+    let truth = PLACE.to_ecef();
+    let low = Geodetic {
+        height: PLACE.height - 20.0,
+        ..PLACE
+    };
+    let start = NavigationState {
+        position: low.to_ecef(),
+        velocity: Vector3::zeros(),
+        orientation: PLACE.level(),
+        sensor: SensorErrors::none(),
+        air: Air::still(),
+        barometer: BarometerErrors::none(),
+    };
+    let uncertainty = Uncertainty {
+        position: 50.0,
+        ..Uncertainty::default()
+    };
+    let mut navigator = Navigator::<f64, 16>::new(Noise::default(), start, &uncertainty);
+    let reading = Imu {
+        gyro: Vector3::zeros(),
+        accel: Vector3::new(0.0, 0.0, gravity::<f64>(&truth).norm()),
+    };
+    let pascals = standard_pressure(PLACE.height + 35.0);
+    for i in 1..=10 {
+        navigator.step(&reading, Elapsed::seconds(0.02)).unwrap();
+        if i == 6 {
+            let fix = Fix::new(truth, Vector3::zeros(), 0.02, 0.02, 0.05);
+            navigator.receive(&fix, 0.0).unwrap();
+        }
+        assert_eq!(navigator.feel_pressure(pascals).is_some(), i == 10);
+    }
+    let offset = navigator.estimate().mean.barometer.offset;
+    assert!((offset - 35.0).abs() < 0.5, "{offset}");
+}
+
+#[test]
+fn a_barometer_only_teaches_about_itself() {
+    let mut own = [0.0; 2];
+    let mut wild = 0.0;
+    let mut rng = Rng(99);
+    blown::<19, 10>(8, 0.4, [0.0; 3], |navigator, height| {
+        // Errors that last for some readings.
+        wild = 0.8 * wild + rng.normal();
+        let before: [f32; 10] = core::array::from_fn(|source| navigator.scale(source));
+        let pascals = standard_pressure(height + wild) as f32;
+        navigator.feel_pressure(pascals).unwrap();
+        for (source, scale) in before.into_iter().enumerate() {
+            let change = f64::from((navigator.scale(source) - scale).abs());
+            if source < source::OWN {
+                assert!(change < 1e-9, "{source}");
+            } else {
+                own[source - source::OWN] += change;
+            }
+        }
+    });
+    assert!(own.iter().all(|sum| *sum > 0.1), "{own:?}");
+}
+
+#[test]
+fn old_readings_of_a_barometer_do_not_count() {
+    // It climbs with 2 m/s. The first reading was wrong by 100 m, and then the barometer said nothing for 3 s.
+    let start = NavigationState {
+        position: PLACE.to_ecef(),
+        velocity: PLACE.level::<f64>().act(&(Vector3::z() * 2.0)),
+        orientation: PLACE.level(),
+        sensor: SensorErrors::none(),
+        air: Air::still(),
+        barometer: BarometerErrors::none(),
+    };
+    let mut navigator = Navigator::<f64, 16>::new(Noise::default(), start, &Uncertainty::default());
+    let reading = Imu {
+        gyro: Vector3::zeros(),
+        accel: Vector3::new(0.0, 0.0, gravity::<f64>(&start.position).norm()),
+    };
+    for i in 1..=160 {
+        navigator.step(&reading, Elapsed::seconds(0.02)).unwrap();
+        let height = PLACE.height + 2.0 * 0.02 * f64::from(i);
+        if i == 5 {
+            assert!(
+                navigator
+                    .feel_pressure(standard_pressure(height + 135.0))
+                    .is_none()
+            );
+        }
+        if i == 160 {
+            assert!(
+                navigator
+                    .feel_pressure(standard_pressure(height + 35.0))
+                    .is_some()
+            );
+        }
+    }
+    let offset = navigator.estimate().mean.barometer.offset;
+    assert!((offset - 35.0).abs() < 0.3, "{offset}");
 }

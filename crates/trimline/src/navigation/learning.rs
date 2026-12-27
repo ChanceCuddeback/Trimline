@@ -3,7 +3,7 @@
 use nalgebra::{Matrix3, SMatrix, SVector, Vector3};
 use skeg::{
     Controller, Elapsed,
-    kalman::{Estimate, Verdict},
+    kalman::{Estimate, RootEstimate, Verdict},
     learn::{Learned, NoiseLearner},
     real::{Real, real},
 };
@@ -11,7 +11,7 @@ use skeg::{
 use super::{
     Felt, Fix, Geodetic, NavigationState, Navigator, NavigatorState, Noise, Uncertainty,
     Whereabouts,
-    state::{ACCEL_OFFSET, GYRO_OFFSET, POSITION, TURN},
+    state::{ACCEL_OFFSET, GYRO_OFFSET, POSITION, TURN, has_barometer},
 };
 use crate::{imu::Imu, series::cross_matrix};
 
@@ -33,12 +33,18 @@ pub mod source {
     pub const VELOCITY_ACROSS: usize = 6;
     /// Its velocity upwards.
     pub const VELOCITY_UPWARDS: usize = 7;
-    /// The first number for a sensor of your own.
+    /// The first number for a sensor of your own, if the navigator has no barometer.
     pub const OWN: usize = 8;
+    /// The barometer. Only for navigators that have one.
+    pub const PRESSURE: usize = 8;
+    /// How fast the offset of the barometer wanders.
+    pub const PRESSURE_DRIFT: usize = 9;
+    /// The first number for a sensor of your own, if there is a barometer.
+    pub const OWN_AFTER_BAROMETER: usize = 10;
 }
 use source::{
-    ACCEL, ACCEL_DRIFT, GYRO, GYRO_DRIFT, OWN, POSITION_ACROSS, POSITION_UPWARDS, VELOCITY_ACROSS,
-    VELOCITY_UPWARDS,
+    ACCEL, ACCEL_DRIFT, GYRO, GYRO_DRIFT, OWN, OWN_AFTER_BAROMETER, POSITION_ACROSS,
+    POSITION_UPWARDS, PRESSURE, PRESSURE_DRIFT, VELOCITY_ACROSS, VELOCITY_UPWARDS,
 };
 
 /// How many errors move by themselves: those of the turn, the velocity and the position. The others are about the sensor.
@@ -56,6 +62,8 @@ struct Since<T, const N: usize> {
     /// How much the variances of both offsets grew.
     gyro_drift: T,
     accel_drift: T,
+    /// The same for the barometer.
+    pressure_drift: T,
 }
 
 impl<T: Real, const N: usize> Since<T, N> {
@@ -66,6 +74,7 @@ impl<T: Real, const N: usize> Since<T, N> {
             accel: SMatrix::zeros(),
             gyro_drift: T::zero(),
             accel_drift: T::zero(),
+            pressure_drift: T::zero(),
         }
     }
 
@@ -87,6 +96,9 @@ impl<T: Real, const N: usize> Since<T, N> {
         self.transition = all;
         self.gyro_drift += noise[(GYRO_OFFSET, GYRO_OFFSET)];
         self.accel_drift += noise[(ACCEL_OFFSET, ACCEL_OFFSET)];
+        if has_barometer(N) {
+            self.pressure_drift += noise[(N - 1, N - 1)];
+        }
     }
 
     /// Tells the learner about all of it.
@@ -106,15 +118,24 @@ impl<T: Real, const N: usize> Since<T, N> {
                 .fill_diagonal(variance);
             all
         };
-        learner.moved(
-            &transition,
-            &[
-                (GYRO, scattered(&self.gyro)),
-                (ACCEL, scattered(&self.accel)),
-                (GYRO_DRIFT, drifted(GYRO_OFFSET, self.gyro_drift)),
-                (ACCEL_DRIFT, drifted(ACCEL_OFFSET, self.accel_drift)),
-            ],
-        );
+        let of_motion = [
+            (GYRO, scattered(&self.gyro)),
+            (ACCEL, scattered(&self.accel)),
+            (GYRO_DRIFT, drifted(GYRO_OFFSET, self.gyro_drift)),
+            (ACCEL_DRIFT, drifted(ACCEL_OFFSET, self.accel_drift)),
+        ];
+        if has_barometer(N) {
+            let [gyro, accel, gyro_drift, accel_drift] = of_motion;
+            let mut pressure = SMatrix::<T, N, N>::zeros();
+            pressure[(N - 1, N - 1)] = self.pressure_drift;
+            let pressure = (PRESSURE_DRIFT, pressure);
+            learner.moved(
+                &transition,
+                &[gyro, accel, gyro_drift, accel_drift, pressure],
+            );
+        } else {
+            learner.moved(&transition, &of_motion);
+        }
     }
 }
 
@@ -136,7 +157,7 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 /// ```
 /// use trimline::imu::{GRAVITY, Imu};
 /// use trimline::nalgebra::Vector3;
-/// use trimline::navigation::{Air, Fix, Geodetic, LearningNavigator, NavigationState, SensorErrors, Uncertainty, source};
+/// use trimline::navigation::{Air, BarometerErrors, Fix, Geodetic, LearningNavigator, NavigationState, SensorErrors, Uncertainty, source};
 /// use trimline::skeg::{Controller, Elapsed};
 ///
 /// let place = Geodetic { latitude: 0.58, longitude: -1.95, height: 340.0 };
@@ -146,6 +167,7 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 ///     orientation: place.level(),
 ///     sensor: SensorErrors::none(),
 ///     air: Air::still(),
+///     barometer: BarometerErrors::none(),
 /// };
 /// let mut navigator = LearningNavigator::<f32, 27>::new(start, &Uncertainty::default());
 ///
@@ -173,14 +195,16 @@ pub struct LearningState<T, const N: usize, const S: usize, const K: usize> {
 ///
 /// # What the air tells
 ///
+/// From a barometer, it learns how much that scatters and drifts, but nothing about the other sensors, see [`feel_pressure`](Self::feel_pressure).
+///
 /// [`feel_air`](Self::feel_air) corrects the state, but nothing is learned from it. What a simple model of the air gets wrong lasts for as long as a curve does, and it would blame the sensors for that.
 ///
 /// # What it costs
 ///
-/// With 27 errors, it needs a chip with 256 KB of memory, and a fix takes about four times as long as without learning. With 15 or 18, it fits into 128 KB, and on recorded flights it is almost as good.
+/// With 27 errors, it needs a chip with 256 KB of memory, and a fix takes about four times as long as without learning. With 15 to 19, it fits into 128 KB, and on recorded flights it is almost as good.
 /// See `boards/emulated` for the figures.
 ///
-/// `S` is the number of sources: [`source::OWN`], and one more for each kind of noise of your own sensors. `N` and `K` are as for the [`Navigator`].
+/// `S` is the number of sources: [`source::OWN`], or [`source::OWN_AFTER_BAROMETER`] if there is one, and one more for each kind of noise of your own sensors. `N` and `K` are as for the [`Navigator`].
 #[derive(Clone, Debug)]
 #[doc(alias = "adaptive")]
 pub struct LearningNavigator<T, const N: usize, const S: usize = 8, const K: usize = 16> {
@@ -196,11 +220,18 @@ impl<T: Real, const N: usize, const S: usize, const K: usize> LearningNavigator<
     /// Starts here, give or take `uncertainty`.
     #[must_use]
     pub fn new(start: NavigationState<T>, uncertainty: &Uncertainty<T>) -> Self {
-        const { assert!(S >= OWN, "it learns at least 8 kinds of noise") }
+        const {
+            assert!(S >= OWN, "it learns at least 8 kinds of noise");
+            assert!(
+                !has_barometer(N) || S >= OWN_AFTER_BAROMETER,
+                "with a barometer, it learns at least 10 kinds of noise"
+            );
+        }
         let guess = Noise::cautious();
         // Offsets wander slowly, so readings say little about how fast.
         let doubts = core::array::from_fn(|source| match source {
             GYRO_DRIFT | ACCEL_DRIFT => real(3.0),
+            PRESSURE_DRIFT if has_barometer(N) => real(3.0),
             _ => real(10.0),
         });
         Self {
@@ -366,6 +397,22 @@ impl<T: Real, const N: usize, const S: usize, const K: usize> LearningNavigator<
         })
     }
 
+    /// See [`Navigator::feel_pressure`]. It learns how much the barometer scatters and drifts, but nothing about the other sensors, because gusts and propellers make errors that last for seconds.
+    pub fn feel_pressure(&mut self, pascals: T) -> Option<Verdict<T>> {
+        let (higher, slope) = self.navigator.press(pascals)?;
+        let sigma = self.navigator.noise.pressure;
+        self.follow();
+        let Learned { known, verdict } = self.learner.correct_about(
+            &self.navigator.state.known,
+            self.navigator.gate,
+            SVector::from([higher]),
+            slope,
+            &[(PRESSURE, SMatrix::from([[sigma * sigma]]))],
+            &[PRESSURE, PRESSURE_DRIFT],
+        );
+        Some(self.take(known, verdict))
+    }
+
     /// Tells the learner what happened since the last correction.
     fn follow(&mut self) {
         self.since.tell(&mut self.learner);
@@ -426,6 +473,15 @@ impl<T: Real, const N: usize, const S: usize, const K: usize> LearningNavigator<
             jacobian,
             noises,
         );
+        self.take(known, verdict)
+    }
+
+    /// Goes on from what a correction gave, with the noise that it has learned.
+    fn take(
+        &mut self,
+        known: RootEstimate<T, N, NavigationState<T>>,
+        verdict: Verdict<T>,
+    ) -> Verdict<T> {
         let adopted = self.navigator.adopt(known);
         self.navigator.noise = self.learned();
         Verdict {
@@ -435,12 +491,21 @@ impl<T: Real, const N: usize, const S: usize, const K: usize> LearningNavigator<
     }
 
     fn learned(&self) -> Noise<T> {
+        let of_barometer = |source: usize| {
+            if has_barometer(N) {
+                self.scale(source)
+            } else {
+                T::one()
+            }
+        };
         Noise {
             gyro: self.guess.gyro * self.scale(GYRO),
             accel: self.guess.accel * self.scale(ACCEL),
             gyro_drift: self.guess.gyro_drift * self.scale(GYRO_DRIFT),
             accel_drift: self.guess.accel_drift * self.scale(ACCEL_DRIFT),
             wind: self.guess.wind,
+            pressure: self.guess.pressure * of_barometer(PRESSURE),
+            pressure_drift: self.guess.pressure_drift * of_barometer(PRESSURE_DRIFT),
         }
     }
 }

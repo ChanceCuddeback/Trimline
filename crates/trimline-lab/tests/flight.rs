@@ -4,9 +4,9 @@ use std::path::Path;
 
 use trimline_lab::{
     lineup::{
-        ALIGNED, CHEAP, DATASHEET, FIFTEEN, LEARNING, LEARNING_AIR, LEARNING_FIFTEEN, LONG_OUTAGE,
-        OUTAGE, PRECISE, RECEIVER, TOO_CAREFUL_LEARNING, TOO_SURE_LEARNING, TWENTY_SEVEN,
-        UNFILTERED,
+        ALIGNED, CHEAP, DATASHEET, FIFTEEN, LEARNING, LEARNING_AIR, LEARNING_AIR_PRESSED,
+        LEARNING_FIFTEEN, LONG_OUTAGE, OUTAGE, PRECISE, RECEIVER, TOO_CAREFUL_LEARNING,
+        TOO_SURE_LEARNING, TWENTY_SEVEN, UNFILTERED,
     },
     receiver::Receiver,
     recording::{Error, Recording},
@@ -139,4 +139,18 @@ fn a_real_drone_feels_the_air() {
     // It does no harm while there are satellites.
     let precise = score(&flight, &PRECISE, &LEARNING_AIR);
     assert!(precise.cep < 0.035 && precise.cep95 < 0.15 && precise.velocity_rms < 0.4);
+}
+
+#[test]
+fn a_barometer_holds_the_height_of_a_real_drone() {
+    let flight = flight();
+    let (without, with) = (
+        score(&flight, &LONG_OUTAGE, &LEARNING_AIR),
+        score(&flight, &LONG_OUTAGE, &LEARNING_AIR_PRESSED),
+    );
+    assert!(with.vertical_rms < 1.2 && with.vertical_rms < 0.6 * without.vertical_rms);
+    // It does no harm on the map, nor while there are satellites.
+    assert!(with.velocity_rms < 1.2 * without.velocity_rms);
+    let precise = score(&flight, &PRECISE, &LEARNING_AIR_PRESSED);
+    assert!(precise.cep < 0.035 && precise.vertical_rms < 0.05 && precise.velocity_rms < 0.4);
 }

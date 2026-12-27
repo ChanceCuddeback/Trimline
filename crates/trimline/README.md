@@ -39,7 +39,7 @@ Then there are modules:
 |---|---|
 | `imu` | a reading of a motion sensor, and a calibration that somebody does by hand, without tools |
 | `attitude` | which way is up, from a gyroscope and an accelerometer, and parts for filters with a compass, a sun sensor or a camera |
-| `navigation` | where something is on the Earth, from a motion sensor and a satellite receiver, with a Kalman filter of 27 errors. It can learn by itself how far to trust each sensor (`LearningNavigator`), and use the resistance of the air when there are no satellites (`feel_air`) |
+| `navigation` | where something is on the Earth, from a motion sensor and a satellite receiver, with a Kalman filter of 27 errors. It can learn by itself how far to trust each sensor (`LearningNavigator`), and use the resistance of the air and a barometer when there are no satellites (`feel_air`, `feel_pressure`) |
 | `body` | a rigid body: how forces and torques move something with a mass and an inertia, for simulations, planners and filters |
 | `pointing` | control of how a body is turned (`Pointing`), where one of its axes points (`aim`), and smooth large turns (`Slew`) |
 | `flight` | control of where a drone is: how much it has to push and lean (`Flight`) |

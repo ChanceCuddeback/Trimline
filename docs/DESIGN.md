@@ -168,6 +168,16 @@ The rotors of a drone hold it back in proportion to its speed through the air, a
 - **It ignores what a vertical draught could explain.** A body that leans feels air from above or below along x and y too. Without this, the height got worse on the flights for tuning, and the drag came out more than 20 % too large in a simulation with rising air.
 - **The user says when it flies.** On the ground, the floor pushes instead of the air, and nothing in the readings tells that apart for certain.
 
+## A barometer holds the height (December 2026)
+
+Without satellites, the simulated drones came down because of their height, not because of their place on the map. `feel_pressure` takes the plain pressure in Pa.
+
+- **One more error, for the offset.** It begins with 300 m of doubt, because of the weather and because maps and satellites count heights from different surfaces. So nobody has to set a barometer to zero.
+- **No error for the speed.** Air that rushes past changes the pressure with the square of the speed. An error for that was tried and helped nothing with a usual case. With a case that leaks three times as much, the height got worse with it, because it is in truth another number for each side of the drone.
+- **It only teaches about itself.** Gusts and propellers make errors that last for a second. When the learner was free to blame the motion for them, flights got lost. `NoiseLearner::correct_about` in Skeg came from that.
+- **Averages of 0.2 s.** A correction costs the same for one reading as for ten.
+- **The barometer of the trials is made up.** No public recording that could be reached has a drone with a barometer, a fast motion sensor and an exact truth. Its errors are larger than those that the navigator knows about, on purpose.
+
 ## Flying (December 2026)
 
 From a goal to the motors in four steps: `Flight` (how much to push and how to lean), `Pointing` (the torque), `Mixer` (the thrust of each rotor), `Propeller` (its speed). Each one works alone, and can be replaced.
@@ -181,4 +191,4 @@ From a goal to the motors in four steps: `Flight` (how much to push and how to l
 - **There is no feedforward for the angular acceleration.** It would need the snap of the trajectory, and motors take 30 ms anyway.
 - **Incremental control (INDI) is not in here.** It would feel wind at once instead of seeing the error first. It fits any system, so it would go into Skeg.
 
-`sim/examples/drone` flies all of it together, on sensors that err. After 10 s without satellites in steady wind, half of them are off by less than 2 m if they feel the air, and by less than 8 m if they do not. But the height drifts, so more than 5 s need a barometer. It found one mistake that no single test could show: to switch off the motors at the height where the ground should be. With a cheap receiver, that is up to several meters off.
+`sim/examples/drone` flies all of it together, on sensors that err. After 10 s without satellites in steady wind, half of them are off by less than 2 m if they feel the air, and by less than 8 m if they do not. But the height drifts, and a quarter flew into the ground. With a barometer, all of 200 landed. It found one mistake that no single test could show: to switch off the motors at the height where the ground should be. With a cheap receiver, that is up to several meters off.

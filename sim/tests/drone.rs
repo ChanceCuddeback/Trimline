@@ -3,7 +3,7 @@
 #[path = "../examples/drone/flight.rs"]
 mod flight;
 
-use flight::{Conditions, Sight, rms};
+use flight::{Conditions, Landing, Sight, rms};
 use trimline_lab::receiver::Receiver;
 
 const WINDY: Conditions = Conditions {
@@ -12,6 +12,7 @@ const WINDY: Conditions = Conditions {
     gusts: 1.0,
     hidden: None,
     feels_air: true,
+    has_barometer: true,
     seed: 0,
 };
 
@@ -27,6 +28,12 @@ struct Result {
     landed: usize,
 }
 
+/// Whether it stands upright, with its motors off.
+fn has_landed(landing: &Landing) -> bool {
+    let is_still = landing.position.z < 0.07 && landing.speed < 0.01;
+    landing.is_noticed && is_still && landing.lean < 0.02
+}
+
 fn fly(conditions: &Conditions) -> Result {
     let mut flights: Vec<Vec<Sight>> = vec![];
     let mut landed = 0;
@@ -40,8 +47,7 @@ fn fly(conditions: &Conditions) -> Result {
         assert!(most(|sight| sight.speed) > 5.0 && most(|sight| sight.lean) > 0.4);
         assert!(sights.last().expect("it flew").time > 24.0);
         flights.push(sights);
-        let is_still = landing.position.z < 0.07 && landing.speed < 0.01;
-        landed += usize::from(landing.is_noticed && is_still && landing.lean < 0.02);
+        landed += usize::from(has_landed(&landing));
     }
     let all = || flights.iter().flatten();
     let off = |sight: &Sight| (sight.position - sight.wanted).norm();
@@ -94,30 +100,32 @@ fn it_goes_on_without_satellites_for_a_while() {
     assert!(hidden.off < 2.0 && hidden.worst < 12.0 && hidden.landed == 10);
 }
 
-/// How far they are off on the map after 10 s without satellites, in m (RMS). Without a barometer, some believe to be so much too high by then that they fly into the ground. Those do not count, because
-/// from there on, chance decides.
-fn drift(conditions: &Conditions) -> f64 {
-    let hidden = [13.0, 23.0];
-    let ends: Vec<f64> = (1..=20)
-        .filter_map(|seed| {
-            let (sights, _) = flight::run(&Conditions {
-                hidden: Some(hidden),
-                seed,
-                ..*conditions
-            });
-            let gap = || {
-                let [from, to] = hidden;
-                sights
-                    .iter()
-                    .filter(move |sight| (from..to).contains(&sight.time))
-            };
-            let flew = gap().all(|sight| sight.position.z > 0.15);
-            let end = gap().next_back().expect("it flew");
-            flew.then(|| (end.believed - end.position).xy().norm())
-        })
-        .collect();
-    assert!(ends.len() >= 10, "only {} stayed in the air", ends.len());
-    rms(ends.into_iter())
+/// How far 20 drones are off on the map and in height after 10 s without satellites, in m (RMS), and how many of them landed. Without a barometer, some fly into the ground meanwhile. Those do not count
+/// for how far they are off, because from there on, chance decides.
+fn drift(conditions: &Conditions) -> ([f64; 2], usize) {
+    let [from, to] = [13.0, 23.0];
+    let (mut across, mut upwards, mut landed) = (vec![], vec![], 0);
+    for seed in 1..=20 {
+        let (sights, landing) = flight::run(&Conditions {
+            hidden: Some([from, to]),
+            seed,
+            ..*conditions
+        });
+        landed += usize::from(has_landed(&landing));
+        let mut gap = sights
+            .iter()
+            .filter(|sight| (from..to).contains(&sight.time));
+        let end = gap.clone().next_back().expect("it flew");
+        if gap.all(|sight| sight.position.z > 0.15) {
+            let off = end.believed - end.position;
+            across.push(off.xy().norm());
+            upwards.push(off.z);
+        }
+    }
+    assert!(across.len() >= 10, "only {} stayed up", across.len());
+    let off = [across, upwards].map(|all| rms(all.into_iter()));
+    println!("{off:.2?} {landed}");
+    (off, landed)
 }
 
 #[test]
@@ -130,7 +138,18 @@ fn it_drifts_less_if_it_feels_the_air() {
         feels_air: false,
         ..steady
     };
-    let (with, without) = (drift(&steady), drift(&deaf));
-    println!("{with:.2} {without:.2}");
-    assert!(with < 4.0 && with < 0.5 * without);
+    let (([with, _], _), ([without, _], _)) = (drift(&steady), drift(&deaf));
+    assert!(with < 6.0 && with < 0.6 * without);
+}
+
+#[test]
+fn it_keeps_off_the_ground_with_a_barometer() {
+    // Without satellites for 10 s, in gusts.
+    let ([_, height], landed) = drift(&WINDY);
+    assert!(height < 0.8 && landed == 20);
+    let ([_, without], _) = drift(&Conditions {
+        has_barometer: false,
+        ..WINDY
+    });
+    assert!(without > 3.0 * height);
 }

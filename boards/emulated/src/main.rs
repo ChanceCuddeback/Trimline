@@ -19,8 +19,8 @@ use trimline::{
     imu::Imu,
     nalgebra::{Matrix3, Vector2, Vector3, Vector6},
     navigation::{
-        Air, Aligner, Fix, Geodetic, LearningNavigator, NavigationState, Navigator,
-        Noise as MotionNoise, SensorErrors, Uncertainty,
+        Air, Aligner, BarometerErrors, Fix, Geodetic, LearningNavigator, NavigationState,
+        Navigator, Noise as MotionNoise, SensorErrors, Uncertainty,
     },
     pointing::{Pointing, Slew, Target, Tracking, aim},
     rotors::{Mixer, Rotors},
@@ -72,7 +72,7 @@ fn main() -> ! {
     timer.enable_counter();
 
     if cfg!(feature = "large") {
-        learning::<27>();
+        learning::<27, 8>();
     } else {
         everything();
     }
@@ -140,9 +140,10 @@ fn everything() {
     navigation::<15>();
     navigation::<21>();
     navigation::<27>();
-    learning::<15>();
-    learning::<18>();
-    air();
+    learning::<15, 8>();
+    learning::<18, 8>();
+    learning::<19, 10>();
+    extras();
     alignment();
     bodies(&turns, &poses);
     guidance(&turns);
@@ -197,6 +198,7 @@ fn navigation<const N: usize>() {
         orientation: place.level(),
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
     let mut navigator =
         Navigator::<f32, N>::new(MotionNoise::default(), start, &Uncertainty::default());
@@ -216,7 +218,7 @@ fn navigation<const N: usize>() {
 
 /// The same, but it finds out by itself how noisy the sensors are.
 #[inline(never)]
-fn learning<const N: usize>() {
+fn learning<const N: usize, const S: usize>() {
     hprintln!("LearningNavigator with {} errors", N);
     let place = Geodetic {
         latitude: 0.58,
@@ -229,8 +231,9 @@ fn learning<const N: usize>() {
         orientation: place.level(),
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
-    let mut navigator = LearningNavigator::<f32, N>::new(start, &Uncertainty::default());
+    let mut navigator = LearningNavigator::<f32, N, S>::new(start, &Uncertainty::default());
     let reading = Imu::from_dps_and_g([10.0, -5.0, 20.0], [0.1, 0.2, 1.0]);
     let fix = Fix::new(place.to_ecef(), Vector3::zeros(), 1.5, 3.0, 0.1);
     for _ in 0..300 {
@@ -242,12 +245,12 @@ fn learning<const N: usize>() {
     cost("receive, 0.1 s late", |_| {
         navigator.receive(&fix, 0.1).is_some()
     });
-    hprintln!("{:>7} bytes", size_of::<LearningNavigator<f32, N>>());
+    hprintln!("{:>7} bytes", size_of::<LearningNavigator<f32, N, S>>());
 }
 
-/// To feel the resistance of the air. It needs some time since the last call, and that is not counted.
+/// To feel the resistance of the air and its pressure. Both need some time since the last call, and that is not counted.
 #[inline(never)]
-fn air() {
+fn extras() {
     let place = Geodetic {
         latitude: 0.58,
         longitude: -1.95,
@@ -259,23 +262,54 @@ fn air() {
         orientation: place.level(),
         sensor: SensorErrors::none(),
         air: Air::still(),
+        barometer: BarometerErrors::none(),
     };
-    let mut navigator = LearningNavigator::<f32, 18>::new(start, &Uncertainty::default());
+    let mut navigator = LearningNavigator::<f32, 19, 10>::new(start, &Uncertainty::default());
     let reading = Imu::from_dps_and_g([1.0, -0.5, 2.0], [0.0, 0.01, 1.0]);
-    let (mut total, mut most) = (0, 0);
+    let [mut air, mut added, mut used] = [Costs::default(); 3];
     for _ in 0..64 {
-        for _ in 0..100 {
+        for i in 1..=200 {
             navigator.step(&reading, Elapsed::seconds(0.001));
+            if i % 20 != 0 {
+                continue;
+            }
+            let mut is_used = false;
+            let cost = count(|| is_used = navigator.feel_pressure(97_300.0).is_some());
+            if is_used {
+                used.add(cost);
+            } else {
+                added.add(cost);
+            }
         }
-        let felt = count(|| {
+        air.add(count(|| {
             navigator
                 .feel_air()
-                .expect("0.1 s have passed since the last time")
-        });
-        total += felt;
-        most = most.max(felt);
+                .expect("0.2 s have passed since the last time")
+        }));
     }
-    print(total / 64, most, "feel_air");
+    air.print("feel_air, 19 errors");
+    added.print("feel_pressure, adding");
+    used.print("feel_pressure, correcting");
+}
+
+/// The average and the largest of some costs.
+#[derive(Clone, Copy, Default)]
+struct Costs {
+    total: u32,
+    count: u32,
+    most: u32,
+}
+
+impl Costs {
+    fn add(&mut self, cost: u32) {
+        self.total += cost;
+        self.count += 1;
+        self.most = self.most.max(cost);
+    }
+
+    fn print(&self, what: &str) {
+        print(self.total / self.count, self.most, what);
+    }
 }
 
 /// Finding the first orientation, while it speeds up and brakes.

@@ -14,6 +14,7 @@ fn main() {
         gusts: 1.0,
         hidden: None,
         feels_air: true,
+        has_barometer: true,
         seed: 1,
     };
     let (sights, landing) = flight::run(&windy);

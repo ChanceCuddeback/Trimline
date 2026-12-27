@@ -4,6 +4,7 @@
 
 use trimline_lab::{
     Random,
+    barometer::{Barometer, Pressing},
     receiver::{Receiver, Running},
     recording::Moment as Truth,
 };
@@ -40,6 +41,8 @@ const REST: f64 = 8.0;
 const DECIDE: usize = 5;
 /// Readings between two times that it uses the resistance of the air.
 const FEEL: usize = 200;
+/// Readings of the motion sensor between two of the barometer.
+const PRESS: usize = 20;
 
 /// What a flight has to cope with.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +57,8 @@ pub struct Conditions {
     pub hidden: Option<[f64; 2]>,
     /// Whether it uses the resistance of the air to know how fast it is.
     pub feels_air: bool,
+    /// Whether it has a barometer.
+    pub has_barometer: bool,
     /// Another number is another drone, with other errors of its sensors.
     pub seed: u64,
 }
@@ -102,7 +107,7 @@ pub fn course() -> Chain<Quintic<f32, 3>, 5> {
 struct Autopilot {
     attitude: AttitudeFilter<f32>,
     level: Option<Attitude<f32>>,
-    navigator: Option<LearningNavigator<f32, 18>>,
+    navigator: Option<LearningNavigator<f32, 19, 10>>,
     site: Site,
     way: Chain<Quintic<f32, 3>, 5>,
     flight: Flight<f32>,
@@ -147,6 +152,13 @@ impl Autopilot {
     fn receive(&mut self, fix: &Fix<f32>, age: f32) {
         if let Some(navigator) = &mut self.navigator {
             navigator.receive(fix, age);
+        }
+    }
+
+    /// A reading of the barometer in Pa.
+    fn press(&mut self, pascals: f32) {
+        if let Some(navigator) = &mut self.navigator {
+            navigator.feel_pressure(pascals);
         }
     }
 
@@ -216,11 +228,17 @@ struct Surroundings {
     drag: Drag<f64>,
     gust: Vector3<f64>,
     random: Random,
+    barometer: Pressing,
+    /// Its own dice, so that the gusts are the same without it.
+    dice: Random,
 }
 
 impl Surroundings {
     fn new(seed: u64) -> Self {
+        let mut dice = Random::new(seed + 2000);
         Self {
+            barometer: Barometer::USUAL.start(&mut dice),
+            dice,
             rotors: Rotors::ring(0.13, 0.785, 0.015, [0.05, 5.0]),
             propeller: Propeller {
                 lift: 1.5e-6,
@@ -234,6 +252,22 @@ impl Surroundings {
             gust: Vector3::zeros(),
             random: Random::new(seed + 1000),
         }
+    }
+
+    /// How the air moves, in m/s.
+    fn wind(&self, conditions: &Conditions) -> Vector3<f64> {
+        let [x, y] = conditions.wind;
+        Vector3::new(x, y, 0.0) + self.gust
+    }
+
+    /// What a barometer on the drone reads, in Pa. The wind gets into the case as well.
+    fn pressure(&mut self, there: &Truth, site: &Site, conditions: &Conditions) -> f32 {
+        let through = Truth {
+            velocity: there.velocity - site.level().act(&self.wind(conditions)),
+            ..*there
+        };
+        let height = Geodetic::from_ecef(&there.position).height;
+        self.barometer.read(&through, height, &mut self.dice) as f32
     }
 
     /// Pushes the drone for the next step, with what the motors, the propellers and the air do.
@@ -252,9 +286,7 @@ impl Surroundings {
         let kept = (-DT).exp();
         let fresh = self.random.vector() * (conditions.gusts * (1.0 - kept * kept).sqrt());
         self.gust = self.gust * kept + fresh;
-        let [x, y] = conditions.wind;
-        let wind = Vector3::new(x, y, 0.0) + self.gust;
-        let through = world.velocity(drone) - wind;
+        let through = world.velocity(drone) - self.wind(conditions);
         let back = world.pose(drone).rotation.inverse();
         let mut push = self
             .rotors
@@ -362,6 +394,11 @@ pub fn run(conditions: &Conditions) -> (Vec<Sight>, Landing) {
         let since = (time - REST - 1.0) as f32;
         let command = autopilot.fly(&reading, tick, since);
         thrusts = command.map_or_else(SVector::zeros, |thrusts| thrusts.map(f64::from));
+
+        if conditions.has_barometer && tick.is_multiple_of(PRESS) {
+            let there = truth(&mut world, drone, &site);
+            autopilot.press(surroundings.pressure(&there, &site, conditions));
+        }
 
         let is_hidden = conditions
             .hidden

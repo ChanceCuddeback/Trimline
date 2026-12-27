@@ -71,22 +71,26 @@ The tests fly it with ten different sets of sensor errors for each condition. Ho
 
 | Conditions | RMS | Worst | Landed upright |
 |---|---|---|---|
-| no wind, precise receiver (RTK) | 0.07 m | 0.17 m | 10 of 10 |
-| wind of 3.6 m/s and gusts | 0.12 m | 0.33 m | 10 of 10 |
-| the same, and 5 s without satellites | 1.1 m | 5.4 m | 10 of 10 |
-| the same wind, cheap receiver | 2.7 m | 5.3 m | 10 of 10 |
+| no wind, precise receiver (RTK) | 0.08 m | 0.17 m | 10 of 10 |
+| wind of 3.6 m/s and gusts | 0.12 m | 0.34 m | 10 of 10 |
+| the same, and 5 s without satellites | 1.2 m | 5.1 m | 10 of 10 |
+| the same wind, cheap receiver | 2.8 m | 5.3 m | 10 of 10 |
 
 With the cheap receiver, it keeps within 0.4 m of where it believes to be. The rest are the lasting errors of the receiver.
 
-Without satellites, it takes the resistance of its rotors as a hint of how fast it is, see `LearningNavigator::feel_air`. How far it is off on the map after 10 s without them, over 200 drones for each figure:
+Without satellites, two things help. The resistance of its rotors is a hint of how fast it is (`LearningNavigator::feel_air`), and a barometer holds the height (`feel_pressure`). After 10 s without satellites, in wind of 3.6 m/s, over 200 drones for each row:
 
-| Wind of 3.6 m/s | With `feel_air`: half are within | 95 % are within | Without it: half | 95 % |
-|---|---|---|---|---|
-| steady | 2.0 m | 4.6 m | 8.1 m | 19 m |
-| with gusts of 1 m/s | 6.5 m | 12 m | 8.1 m | 19 m |
+| Wind | It uses | Half are within, on the map | 95 % | Height, half | 95 % | Hit the ground on the way | Landed upright |
+|---|---|---|---|---|---|---|---|
+| steady | nothing | 8.1 m | 19 m | 2.9 m | 9.8 m | 54 | 170 |
+| steady | the air | 2.0 m | 4.5 m | 2.6 m | 9.7 m | 51 | 186 |
+| steady | both | 2.7 m | 6.7 m | 0.35 m | 0.72 m | **0** | **200** |
+| gusts of 1 m/s | nothing | 8.1 m | 19 m | 2.8 m | 10 m | 54 | 173 |
+| gusts of 1 m/s | the air | 6.5 m | 12 m | 2.1 m | 9.3 m | 68 | 179 |
+| gusts of 1 m/s | both | 6.2 m | 13 m | 0.32 m | 0.79 m | **0** | **200** |
 
-It cannot tell a gust from its own velocity. And the height drifts as before, by up to 10 m, because there is no barometer. So **about a quarter to a third of them fly into the ground during these 10 s,** with and without it, and 9 to 15 % do not end upright. They do not count in this table.
-After 5 s without satellites, all 200 landed upright, and the difference is small.
+**The barometer decides whether it comes back.** Without it, a quarter to a third of the drones believe to be so much too high that they fly into the ground. Those do not count for how far they are off. On the map, the barometer does not help, and in steady wind it is a bit worse.
+No drone can tell a gust from its own velocity. After 5 s without satellites, all 200 landed, with and without a barometer.
 
 ## MuJoCo
 

@@ -1123,7 +1123,6 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "skeg"
 version = "0.1.1"
-source = "git+https://github.com/ChanceCuddeback/Skeg?rev=93a5dfa4fd67802e90788256c6fd232055c99aee#93a5dfa4fd67802e90788256c6fd232055c99aee"
 dependencies = [
  "heapless",
  "nalgebra",

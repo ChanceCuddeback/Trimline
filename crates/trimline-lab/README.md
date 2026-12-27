@@ -16,6 +16,8 @@ This page is the method. Whoever says that a change makes navigation better has 
 - **The motion sensor is real.** It is that of an ordinary flight controller, 500 readings per second, with vibration, unknown offsets and scales, and the filters of Betaflight.
 - **The truth is real.** Cameras see the place and the orientation 275 times per second, to within about a millimeter.
 - **The satellite receiver is made up,** because there are no satellites in a hall. Its errors are partly new for each fix, and partly last for minutes, as those of a real one. See `receiver::Receiver`.
+- **The barometer is made up too,** because the recordings have none. Its scatter and drift are those of two real chips on a table, from logs of PX4. How much the wind gets into its case and what the propellers do is a guess, from advice of PX4, and it differs from what the navigator believes. See
+  `barometer::Barometer`.
 
 The hall is put at a place on the Earth, with the x axis of the cameras to the east. So the algorithms calculate with all that belongs to navigation on the Earth. Gravity there is that of the hall, but nothing
 shows whether the turn of the Earth is handled right. The tests of `trimline` do that.
@@ -83,6 +85,10 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 | 18, feels the air | 1.45 m | 2.83 m | 1.70 m | 2.26 m | 0.35 m/s | 0.9° | 1.4° | 0.9, 2.1, 41 | 0.99 to 1.00 |
 | **18, learns and feels the air** | **1.49 m** | 2.89 m | 1.73 m | 2.27 m | 0.33 m/s | 0.9° | 1.3° | 1.2, 1.5, 0.9 | 0.98 to 1.08 |
 | 30, learns and feels the air | 1.49 m | 2.89 m | 1.73 m | 2.28 m | 0.31 m/s | 1.0° | 1.3° | 0.7, 1.4, 0.9 | 0.98 to 1.07 |
+| 16, barometer | 1.45 m | 2.83 m | 1.69 m | 2.22 m | 0.35 m/s | 0.9° | 1.7° | 1.0, 2.1, 44 | 0.99 to 1.00 |
+| 16, learns, barometer | 1.49 m | 2.89 m | 1.73 m | 2.27 m | 0.33 m/s | 1.0° | 1.5° | 1.0, 1.3, 0.9 | 0.98 to 1.08 |
+| **19, learns, air and barometer** | **1.49 m** | 2.89 m | 1.73 m | 2.27 m | 0.33 m/s | 0.9° | 1.3° | 1.0, 1.3, 0.9 | 0.98 to 1.08 |
+| 31, learns, air and barometer | 1.49 m | 2.89 m | 1.73 m | 2.27 m | 0.31 m/s | 1.0° | 1.3° | 0.7, 1.2, 0.9 | 0.98 to 1.08 |
 | 27, told a tenth of the noise | 1.46 m | 2.84 m | 1.70 m | 2.25 m | 0.34 m/s | 2.4° | 3.5° | 99, 160, 4092 | 1.00 to 1.01 |
 | 27, told a tenth, learns | 1.49 m | 2.89 m | 1.73 m | 2.27 m | 0.31 m/s | 1.1° | 1.4° | 0.7, 1.5, 126 | 0.98 to 1.08 |
 | 27, told ten times the noise | 1.46 m | 2.76 m | 1.67 m | 2.16 m | 0.40 m/s | 1.1° | 2.8° | 0.0, 0.0, 0.4 | 0.98 to 1.06 |
@@ -102,6 +108,10 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 | 18, feels the air | 0.021 m | 0.084 m | 0.045 m | 0.039 m | 0.29 m/s | 0.8° | 1.2° | 1.4, 3.0, 3.6 | 1.00 to 1.04 |
 | **18, learns and feels the air** | **0.021 m** | 0.082 m | 0.043 m | 0.035 m | 0.29 m/s | 0.8° | 0.9° | 1.7, 2.2, 1.4 | 0.97 to 1.00 |
 | 30, learns and feels the air | 0.021 m | 0.077 m | 0.041 m | 0.035 m | 0.27 m/s | 1.1° | 1.0° | 1.5, 2.1, 1.3 | 0.96 to 0.99 |
+| 16, barometer | 0.021 m | 0.084 m | 0.045 m | 0.039 m | 0.29 m/s | 0.8° | 1.3° | 1.5, 3.0, 3.6 | 1.00 to 1.04 |
+| 16, learns, barometer | 0.021 m | 0.084 m | 0.044 m | 0.035 m | 0.30 m/s | 0.9° | 1.2° | 1.5, 2.0, 1.3 | 0.98 to 1.02 |
+| **19, learns, air and barometer** | **0.021 m** | 0.084 m | 0.044 m | 0.035 m | 0.30 m/s | 0.9° | 1.1° | 1.5, 2.0, 1.3 | 0.98 to 1.02 |
+| 31, learns, air and barometer | 0.021 m | 0.078 m | 0.041 m | 0.035 m | 0.28 m/s | 1.1° | 1.1° | 1.3, 1.9, 1.3 | 0.97 to 1.00 |
 | 27, told a tenth of the noise | 0.021 m | 0.077 m | 0.041 m | 0.037 m | 0.27 m/s | 2.6° | 3.5° | 232, 255, 280 | 1.00 to 1.02 |
 | 27, told a tenth, learns | 0.021 m | 0.079 m | 0.042 m | 0.036 m | 0.28 m/s | 1.6° | 1.1° | 1.6, 2.3, 2.2 | 0.96 to 0.99 |
 | 27, told ten times the noise | 0.022 m | 0.084 m | 0.046 m | 0.046 m | 0.30 m/s | 0.9° | 2.2° | 0.0, 0.0, 0.0 | 1.03 to 1.08 |
@@ -121,6 +131,10 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 | 18, feels the air | 1.43 m | 7.97 m | 3.12 m | 3.52 m | 1.71 m/s | 1.3° | 1.8° | 1.1, 1.7, 1.6 | 0.76 to 0.96 |
 | **18, learns and feels the air** | **1.02 m** | 5.91 m | 2.36 m | 2.29 m | 1.16 m/s | 1.0° | 2.0° | 1.1, 0.8, 0.8 | 0.55 to 0.74 |
 | 30, learns and feels the air | 0.922 m | 5.30 m | 2.32 m | 2.54 m | 1.33 m/s | 1.2° | 2.1° | 0.8, 0.7, 0.8 | 0.49 to 0.78 |
+| 16, barometer | 1.78 m | 8.76 m | 4.11 m | 0.442 m | 1.47 m/s | 1.4° | 2.0° | 1.3, 1.4, 1.6 | 0.98 to 1.15 |
+| 16, learns, barometer | 1.31 m | 7.87 m | 3.77 m | 0.556 m | 1.33 m/s | 1.2° | 1.9° | 0.8, 0.6, 0.6 | 0.69 to 1.00 |
+| **19, learns, air and barometer** | **1.14 m** | 6.03 m | 2.51 m | 0.561 m | 0.90 m/s | 1.1° | 1.8° | 0.9, 0.6, 0.6 | 0.61 to 0.79 |
+| 31, learns, air and barometer | 1.14 m | 4.95 m | 2.36 m | 0.517 m | 0.98 m/s | 1.2° | 2.1° | 0.7, 0.6, 0.5 | 0.58 to 0.89 |
 | 27, told a tenth of the noise | 1.81 m | 10.21 m | 4.52 m | 2.95 m | 2.01 m/s | 3.3° | 8.3° | 128, 85, 78 | 0.96 to 1.15 |
 | 27, told a tenth, learns | 1.06 m | 8.92 m | 3.79 m | 2.47 m | 1.58 m/s | 1.7° | 2.6° | 0.8, 0.9, 0.9 | 0.51 to 0.88 |
 | 27, told ten times the noise | 2.59 m | 9.30 m | 4.50 m | 5.89 m | 2.69 m/s | 1.5° | 3.3° | 0.0, 0.0, 0.0 | 1.39 to 1.69 |
@@ -140,6 +154,10 @@ CI flies one of the even flights and fails if it gets clearly worse (`tests/flig
 | 18, feels the air | 4.39 m | 27.34 m | 12.78 m | 25.62 m | 4.26 m/s | 1.6° | 5.4° | 1.3, 3.3, 2.3 | 0.38 to 0.53 |
 | **18, learns and feels the air** | **5.41 m** | 20.61 m | 9.35 m | 10.23 m | 2.39 m/s | 1.3° | 5.6° | 1.2, 1.2, 0.7 | 0.26 to 0.71 |
 | 30, learns and feels the air | 4.35 m | 13.43 m | 7.75 m | 13.00 m | 2.14 m/s | 1.2° | 4.6° | 0.5, 0.8, 0.6 | 0.22 to 0.55 |
+| 16, barometer | 10.79 m | 93.64 m | 34.97 m | 0.479 m | 5.01 m/s | 2.4° | 5.7° | 1.8, 2.1, 1.9 | 0.73 to 1.43 |
+| 16, learns, barometer | 9.95 m | 80.78 m | 32.72 m | 0.525 m | 4.75 m/s | 2.3° | 6.3° | 1.4, 1.0, 0.7 | 0.77 to 1.24 |
+| **19, learns, air and barometer** | **6.03 m** | 19.22 m | 9.27 m | 0.564 m | 1.77 m/s | 1.4° | 7.5° | 1.4, 0.7, 0.3 | 0.34 to 0.74 |
+| 31, learns, air and barometer | 5.04 m | 14.90 m | 7.96 m | 0.549 m | 1.56 m/s | 1.3° | 5.7° | 0.5, 0.5, 0.2 | 0.23 to 0.62 |
 | 27, told a tenth of the noise | 15.93 m | 106.66 m | 47.65 m | 25.00 m | 8.84 m/s | 6.0° | 11.2° | 88, 167, 136 | 1.14 to 2.05 |
 | 27, told a tenth, learns | 7.97 m | 96.37 m | 37.61 m | 17.36 m | 6.22 m/s | 2.8° | 4.3° | 0.6, 1.3, 1.1 | 0.66 to 0.98 |
 | 27, told ten times the noise | 13.37 m | 98.07 m | 39.95 m | 47.69 m | 8.76 m/s | 3.0° | 5.4° | 0.0, 0.1, 0.1 | 0.93 to 1.79 |
@@ -160,6 +178,9 @@ What that says:
 - **To feel the air is what helps for longer.** The rotors hold a drone back in proportion to its speed, and its accelerometer feels that (`feel_air`). After 15 s without satellites, half of the positions are within 5.4 m instead of 7.8 m with 18 errors, and within 4.4 m with 30. The gain is even larger for
   the worst ones: 95 % are within 21 m and 13 m instead of 86 m. After 5 s, the CEP is about the same as with learning alone, and the CEP95 gets smaller. With satellites, nothing changes.
 - **It needs both, learning and the air.** With the noise set by hand, the air brings about the same CEP after 15 s, but the worst positions are further off (CEP95 of 27 m instead of 21 m), and the height is off by 26 m instead of 10 m.
+- **A barometer holds the height.** After 15 s without satellites, it is off by 0.56 m instead of 10.2 m with 18 errors (RMS), and after 5 s by 0.56 m instead of 2.3 m. The velocity gets better as well. On the map, no difference is proven: the CEP is a bit larger, and the CEP95 about the same.
+  With a barometer that errs three times as much in flight, the height was off by about 1.5 m on the flights for tuning.
+- **A barometer does not replace the air.** Without that, the position on the map drifts as far as before.
 - **It finds its orientation in flight** in all runs, and is then as good as with a start that it was given. The exception: with 15 s without satellites, it never found it on one of the flights.
 
 ## What this does not show
@@ -167,6 +188,7 @@ What that says:
 - Whether it copes with a real receiver: reflections from walls, jumps, wrong claims. That needs flights outdoors with a second, better receiver.
 - Flights of more than about 100 s, large distances, heat, and other motion sensors. All 36 flights are from one kind of drone.
 - The compass, and the start on the ground.
+- A real barometer. Whether the figures hold for your drone depends on its case.
 - Wind. There is none in a hall. The navigator does not know that, and has to find it out. Simulated drones in `trimline` and `sim` fly in wind.
 
 ## Judging your own algorithm

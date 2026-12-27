@@ -6,8 +6,8 @@ use skeg::{
 };
 
 use super::{
-    Air, EARTH_RATE, Fix, Geodetic, Increment, Integrator, NavigationState, Noise, SensorErrors,
-    Uncertainty, gravity, is_valid_fix, state::wide,
+    Air, BarometerErrors, EARTH_RATE, Fix, Geodetic, Increment, Integrator, NavigationState, Noise,
+    SensorErrors, Uncertainty, gravity, is_valid_fix, state::wide,
 };
 use crate::{Rotation, attitude::Attitude, imu::Imu, series::cross_matrix, time::micros};
 
@@ -80,6 +80,7 @@ impl<T: Real> Aligned<T> {
                 ..SensorErrors::none()
             },
             air: Air::still(),
+            barometer: BarometerErrors::none(),
         };
         let is_valid = state.is_finite() && FloatCore::is_finite(heading);
         is_valid.then_some(Self {
@@ -490,6 +491,7 @@ impl<T: Real, const K: usize> Aligner<T, K> {
                 orientation,
                 sensor: self.sensor,
                 air: Air::still(),
+                barometer: BarometerErrors::none(),
             },
             uncertainty: Uncertainty {
                 position: fix.position_sigma.max(),
@@ -576,6 +578,7 @@ mod tests {
                 orientation: place.level(),
                 sensor: SensorErrors::none(),
                 air: Air::still(),
+                barometer: BarometerErrors::none(),
             };
             let mut sum = Integrator::new();
             for i in 1..=2000_u32 {

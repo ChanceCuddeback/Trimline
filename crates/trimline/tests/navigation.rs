@@ -2127,3 +2127,41 @@ fn a_barometer_only_teaches_about_itself() {
     });
     assert!(own.iter().all(|sum| *sum > 0.1), "{own:?}");
 }
+
+#[test]
+fn old_readings_of_a_barometer_do_not_count() {
+    // It climbs with 2 m/s. The first reading was wrong by 100 m, and then the barometer said nothing for 3 s.
+    let start = NavigationState {
+        position: PLACE.to_ecef(),
+        velocity: PLACE.level::<f64>().act(&(Vector3::z() * 2.0)),
+        orientation: PLACE.level(),
+        sensor: SensorErrors::none(),
+        air: Air::still(),
+        barometer: BarometerErrors::none(),
+    };
+    let mut navigator = Navigator::<f64, 16>::new(Noise::default(), start, &Uncertainty::default());
+    let reading = Imu {
+        gyro: Vector3::zeros(),
+        accel: Vector3::new(0.0, 0.0, gravity::<f64>(&start.position).norm()),
+    };
+    for i in 1..=160 {
+        navigator.step(&reading, Elapsed::seconds(0.02)).unwrap();
+        let height = PLACE.height + 2.0 * 0.02 * f64::from(i);
+        if i == 5 {
+            assert!(
+                navigator
+                    .feel_pressure(standard_pressure(height + 135.0))
+                    .is_none()
+            );
+        }
+        if i == 160 {
+            assert!(
+                navigator
+                    .feel_pressure(standard_pressure(height + 35.0))
+                    .is_some()
+            );
+        }
+    }
+    let offset = navigator.estimate().mean.barometer.offset;
+    assert!((offset - 35.0).abs() < 0.3, "{offset}");
+}

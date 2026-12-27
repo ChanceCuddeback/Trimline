@@ -31,7 +31,7 @@ trimline = { git = "https://github.com/ChanceCuddeback/Trimline" }
 # Filters and controllers for any system. It is also in Trimline, as `trimline::skeg`.
 skeg = { git = "https://github.com/ChanceCuddeback/Skeg", rev = "d7410e420382f63d0445871c22eb5c303967957f" }
 # To run it on hardware. You import it as `surf`.
-crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "bb76f0c9e3b4b9073a5b5d4a09ceaf3c0bb41dca" }
+crabsurf = { git = "https://github.com/ChanceCuddeback/Surf", rev = "bca33ac8e7c7f879346a02c427a6bc2318b2e5d0" }
 ```
 
 Take exactly these versions of Skeg and Surf, until their 0.1.1 has a tag. With others, Rust sees two different versions of Skeg, and the libraries do not recognize each other's types.

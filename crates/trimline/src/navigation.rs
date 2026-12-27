@@ -389,24 +389,30 @@ impl<T: Real> Breeze<T> {
     }
 }
 
-/// How much higher the barometer was than expected.
+/// What a barometer said since that was last used.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct Pressed<T> {
-    /// The sum over all readings, in m.
-    higher: T,
+    /// The sum of the heights that it told, each less the climb until then, in m. So they are all from the same moment, and a better estimate of the present height changes nothing about them.
+    told: T,
     /// How many of them, as a number to calculate with.
     count: T,
+    /// How much higher the body is at the end of the last large step than when they were last used, in m.
+    climb: T,
+    /// How fast it rises, in m/s.
+    rising: T,
     /// When they were last used, in µs since the start.
     used: u64,
 }
 
 impl<T: Real> Pressed<T> {
-    fn nothing(used: u64) -> Self {
+    fn nothing() -> Self {
         Self {
-            higher: T::zero(),
+            told: T::zero(),
             count: T::zero(),
-            used,
+            climb: T::zero(),
+            rising: T::zero(),
+            used: 0,
         }
     }
 }
@@ -502,7 +508,7 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
                 rate: Vector3::zeros(),
                 past: heapless::Vec::new(),
                 breeze: Breeze::nothing(),
-                pressed: Pressed::nothing(0),
+                pressed: Pressed::nothing(),
             },
         }
     }
@@ -603,6 +609,12 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             state.breeze.difference += (felt - expected).xy();
             state.breeze.raw += raw.accel;
             state.breeze.seconds += increment.seconds;
+        }
+        if has_barometer(N) {
+            let up = step.state.position.normalize().map(real::<T>);
+            let moved = (step.state.position - known.position).map(real::<T>);
+            state.pressed.climb += up.dot(&moved);
+            state.pressed.rising = up.dot(&step.state.velocity);
         }
         state.known = state.known.moved(&step);
         state.micros += micros(increment.seconds);
@@ -848,20 +860,29 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
         if !(pascals > real(10_000.0) && pascals < real(120_000.0)) {
             return None;
         }
-        let now = self.now();
-        let height = real::<T>(Geodetic::from_ecef(&now.position).height);
-        let offset = self.estimate().mean.barometer.offset;
-        let state = &mut self.state;
-        let micros = state.micros + micros(state.recent.sum().seconds);
-        let pressed = &mut state.pressed;
-        pressed.higher += pressure_height(pascals) - height - offset;
+        let known = &self.state.known.estimate().mean;
+        let pressed = &mut self.state.pressed;
+        let recent = self.state.recent.sum().seconds;
+        let now = self.state.micros + micros(recent);
+        let since = now.saturating_sub(pressed.used);
+        if since > STALE {
+            // The climb since the older ones is not certain any more.
+            pressed.told = T::zero();
+            pressed.count = T::zero();
+        }
+        pressed.told += pressure_height(pascals) - pressed.climb - pressed.rising * recent;
         pressed.count += T::one();
-        if micros < pressed.used + PRESSED {
+        if since < PRESSED {
             return None;
         }
-        let Pressed { higher, count, .. } = *pressed;
-        *pressed = Pressed::nothing(micros);
-        Some((higher / count, self.estimate().mean.pressure_slope()))
+        let height = real::<T>(Geodetic::from_ecef(&known.position).height);
+        let higher = pressed.told / pressed.count + pressed.climb - height - known.barometer.offset;
+        *pressed = Pressed {
+            rising: pressed.rising,
+            used: now,
+            ..Pressed::nothing()
+        };
+        Some((higher, known.pressure_slope()))
     }
 
     /// Uses a direction that is known, such as that of the Earth's magnetic field from a compass. `seen` is along the axes of the body and `known` along those of the Earth. Both have the length
@@ -922,11 +943,6 @@ impl<T: Real, const N: usize, const K: usize> Navigator<T, N, K> {
             let slope = before.air_slope::<N>(&(breeze.raw / breeze.seconds));
             breeze.difference -= slope * step * breeze.seconds;
         }
-        let pressed = &mut self.state.pressed;
-        if pressed.count > T::zero() {
-            let higher = (before.pressure_slope::<N>() * step).x;
-            pressed.higher -= higher * pressed.count;
-        }
         self.state.known = known;
         true
     }
@@ -941,6 +957,9 @@ const DRAUGHT: f64 = 20.0;
 
 /// How many µs of readings of a barometer it uses at once. Each correction takes time, and they do not get better any faster.
 const PRESSED: u64 = 199_000;
+
+/// After how many µs it forgets readings that it has not used yet.
+const STALE: u64 = 1_000_000;
 
 /// What the accelerometer felt of the air.
 struct Felt<T, const N: usize> {
